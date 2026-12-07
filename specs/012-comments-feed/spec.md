@@ -8,11 +8,13 @@
 
 **Input**: User description: "Port the live comments sidebar from the VopleXtender Chrome extension (`comment-sidebar.js`) into the Vopley.net React web app. Drop chrome.storage persistence, hard-ignore (ЧС), and the SSE bridge; use React + existing SSEProvider / IgnoredUsersProvider. Compact rows without avatars; attachments shown only as the Russian label «[медиа]». Auth-required header toggle before the notifications bell."
 
+**Revision 2026-12-07**: Reworked against the product brief for a first-class comments feed. Supersedes the original port where they differ: a dedicated `GET /api/v1/comments` endpoint replaces hydrating from the shouts feed; buffer is the newest 100 comments; the viewer's own comments and comments on the viewer's shouts are excluded; attachments are a media icon instead of «[медиа]»; rows under tagged shouts are blurred; deleting a shout removes its rows; the scrollbar is on the left; the open state persists in `localStorage` across sign-out.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Open the live comments feed (Priority: P1)
 
-A logged-in user clicks the comments icon in the header (immediately before the notifications bell) and a right-hand sidebar opens showing the newest comments across recent shouts. Each row quotes the parent shout (text and/or «[медиа]»), then shows the comment author name, relative time, body text (with spoilers/mentions), and «[медиа]» when the comment has attachments. Closing the panel hides it; reopening keeps working against the live buffer.
+A logged-in user clicks the comments icon in the header (immediately before the notifications bell) and a right-hand sidebar opens showing the newest 100 comments, newest on top, excluding the user's own comments and comments on the user's own shouts. Each row is at most 200px tall and shows, in order: a one-line quote of the parent shout; if the comment replies to another comment, a reply line (reply icon, `@author` of the parent comment, its quoted text to the end of the line); the author line (avatar as tall as the text, nickname, time); the comment text, one to four lines (three when the reply line is present). An attachment is shown as a media icon at the end of the quote or text, or alone when there is no text. Closing the panel hides it; reopening keeps working against the live buffer.
 
 **Why this priority**: Without the toggle + initial list, there is no feature. This is the MVP slice.
 
@@ -41,6 +43,9 @@ While the user is signed in, new comments appear at the top of the feed in real 
 2. **Given** a comment is already in the buffer, **When** an `edit_comment` event arrives with new content, **Then** that row's body updates in place.
 3. **Given** a comment is in the buffer, **When** a `delete_comment` event arrives, **Then** that row is removed; if the buffer becomes empty, the empty placeholder is shown.
 4. **Given** the panel is closed, **When** new comments arrive, **Then** the badge shows the unseen count (or «9+» above 9); **When** the user opens the panel, **Then** the badge clears.
+5. **Given** a `new_comment` event for the viewer's own comment, for a comment on the viewer's shout, or for a comment on a soft-deleted shout, **When** it arrives, **Then** it is ignored (no row, no badge).
+6. **Given** comments of a shout are in the buffer, **When** `delete_shout` / `remove_shout` arrives for it, **Then** all of its rows are removed; **When** `edit_shout` arrives, **Then** their shout quote updates.
+7. **Given** a row replies to another comment, **When** that comment is edited, **Then** the reply line shows the new text; **When** it is deleted, **Then** the reply line shows «Комментарий удалён».
 
 ---
 
@@ -62,7 +67,7 @@ Comments from users on the site's ignore list appear as a soft-hide overlay («�
 
 ### User Story 4 - Jump from a feed row to the comment (Priority: P2)
 
-Clicking a comment body (or its «[медиа]» label) navigates to `/shout/:shoutId?comment=:commentId`. Clicking the shout quote navigates to `/shout/:shoutId`. If the target shout is the pinned shout and collapsed, it expands so the comment node can be scrolled into view. On mobile overlay layout, navigating closes the panel.
+Clicking a comment body (or its media icon, or a link written in it — links are plain text) navigates to `/shout/:shoutId?comment=:commentId`. Clicking the shout quote navigates to `/shout/:shoutId`; clicking the reply line navigates to the parent comment (`/shout/:shoutId?comment=:replyToId`). Clicking an avatar, a nickname or an `@mention` (including the one in the reply line) opens that user's profile. If the target shout is the pinned shout and collapsed, it expands so the comment node can be scrolled into view. On mobile overlay layout, navigating closes the panel; on desktop it stays open.
 
 **Why this priority**: Discovery without navigation is incomplete; pin expand is required for jump reliability.
 
@@ -92,13 +97,33 @@ On viewports ≤767px the open panel covers the full width as an overlay (main c
 
 ---
 
+### User Story 6 - Tagged shouts are blurred (Priority: P2)
+
+A shout can carry a tag: Спойлер, Политика or NSFW. In the feed, the quote of a tagged shout and every comment on it are blurred — the shout quote, the reply quote, the comment text and media icons, but not avatars, nicknames or `@mentions`. The first click removes the blur from that row, the second one navigates. With «Показывать NSFW контент» / «Показывать политический контент» enabled in the profile, rows under the matching tag are not blurred. Inline `||spoilers||` written by users are mirrored as-is regardless of those settings.
+
+**Why this priority**: Parity with the main feed's content gating; without it the sidebar leaks content the user chose not to see.
+
+**Independent Test**: Comment on an NSFW shout from another session; the row is blurred; first click reveals, second navigates; enable the profile setting and the next such row is not blurred.
+
+**Acceptance Scenarios**:
+
+1. **Given** a comment on a shout tagged `spoiler`, `nsfw` or `politics` and default settings, **When** the row renders, **Then** its quotes, text and media icons are blurred while the avatar, nickname and mentions are not.
+2. **Given** a blurred row, **When** the user clicks its blurred content, **Then** the blur is removed and no navigation happens; **When** they click again, **Then** they navigate to the matching shout/comment.
+3. **Given** a blurred row, **When** the user clicks an avatar, nickname or mention, **Then** they go to the profile directly.
+4. **Given** `showNsfw` (or `showPolitics`) is enabled, **When** a row under an `nsfw` (or `politics`) shout renders, **Then** it is not blurred; a `spoiler` tag is blurred regardless.
+5. **Given** a mobile overlay, **When** the user makes the revealing click, **Then** the overlay stays open.
+
+---
+
 ### Edge Cases
 
-- Hydrate from `GET /api/v1/shouts` must upsert into the buffer and MUST NOT drop rows that arrived via SSE during the fetch; deletes remain exclusive to `delete_comment`.
-- Buffer capped at 40 newest comments; older rows fall off.
+- Hydrate from `GET /api/v1/comments` must upsert into the buffer and MUST NOT drop rows that arrived via SSE during the fetch; removal remains exclusive to the delete events.
+- Buffer capped at 100 newest comments; older rows fall off.
+- A hydrate response that arrives after the viewer changed (sign-out / another sign-in) is discarded — the listing was filtered for the previous viewer.
+- A `new_comment` event without the `shout` summary is ignored: without the shout's author the own-shout rule cannot be applied.
+- «К новым ↑» also disappears when the user scrolls up to a row no more than 5 seconds older than the newest comment. That tolerance applies only while scrolling up, so a burst of near-simultaneous comments cannot stop the user from scrolling away.
 - Hydrate requests are throttled (≥60s between non-forced calls) to avoid 429 storms on reopen/visibility.
-- Media-only shouts/comments show «[медиа]» with empty or dash quote text — never broken image tags.
-- While shout quote meta is still resolving, do not flash a premature «—»; show a blank placeholder until resolved or given up.
+- Media-only shouts/comments show only the media icon — never broken image tags. A shout with neither text nor media shows «—».
 - Sticky «К новым ↑» appears when the user scrolls away from the top; clicking jumps to newest.
 - Tab visibility / coming back online triggers a throttled rehydrate and refreshes dirty UI.
 - Extension-only ЧС (hard ignore) and chrome.storage persistence are out of scope — not ported.
@@ -109,26 +134,30 @@ On viewports ≤767px the open panel covers the full width as an overlay (main c
 
 - **FR-001**: Logged-in users MUST see a comments-feed toggle in the header immediately before the notifications bell; guests MUST NOT.
 - **FR-002**: Activating the toggle MUST open/close a right-side panel labeled «Лента комментов».
-- **FR-003**: Initial fill MUST come from flattening comments on a recent `sortBy=new` shouts page (limit 40), keeping at most the 40 newest comments.
-- **FR-004**: Live add/edit/delete MUST be driven exclusively by site SSE events `new_comment`, `edit_comment`, `delete_comment` (via existing `SSEProvider` / `useSSE`).
-- **FR-005**: Shout quote meta MAY be updated from `new_shout` / `edit_shout` SSE and from hydrate payloads; the client MUST NOT N× fetch `/shouts/:id` per row.
-- **FR-006**: Rows MAY render a compact Discord-style avatar (≈ nick glyph height) next to the author name; attachments MUST render only as the Russian label «[медиа]», never as embeds/thumbnails.
-- **FR-015**: When a comment has `replyToId`/`quote`, the row MUST show a reply bar (site QuoteBlock semantics: ignored / deleted / `@name:` + text; clickable jump to parent comment when allowed).
+- **FR-003**: Initial fill MUST come from `GET /api/v1/comments?limit=100&excludeMine=true&excludeMyShouts=true` — the newest 100 live comments on live shouts, excluding the viewer's own comments and comments on the viewer's shouts.
+- **FR-004**: Live changes MUST be driven by site SSE events (via existing `SSEProvider` / `useSSE`): `new_comment`, `edit_comment`, `delete_comment`, `edit_shout`, `delete_shout`, `remove_shout`. The exclusions of FR-003 MUST also be applied to `new_comment`, using the `shout` summary carried by the event.
+- **FR-005**: Each comment (listing and `new_comment`) MUST carry a summary of its parent shout (`id`, `userId`, `content`, `isDeleted`, `visibilityTag`, `hasMedia`); the client MUST NOT N× fetch `/shouts/:id` per row.
+- **FR-006**: Rows MUST render the avatar as tall as the nickname text; attachments MUST render only as a media icon (at the end of the quote/text, or alone when there is no text), never as embeds/thumbnails.
+- **FR-015**: When a comment has `replyToId`/`quote`, the row MUST show a reply line (reply icon, `@name:` profile link, quoted text; «Комментарий удалён» / ignored-author copy otherwise; clickable jump to the parent comment when allowed). It MUST follow edits and deletion of the parent comment.
 - **FR-016**: Sidebar bodies and shout quotes MUST keep `||spoiler||` / `@[name:id]` tokens for rich render; URLs in the sidebar MUST stay plain text (no external navigation from the panel).
-- **FR-017**: Buffer MUST keep at most the 40 newest comments (no pagination).
+- **FR-017**: Buffer MUST keep at most the 100 newest comments (no pagination).
+- **FR-018**: Rows under a shout tagged `spoiler` MUST be blurred; rows under `nsfw` / `politics` MUST be blurred unless the viewer's `showNsfw` / `showPolitics` setting is on. Blur MUST cover quotes, text and media icons and MUST NOT cover avatars, nicknames or mentions. The first click reveals the row, the second navigates.
+- **FR-019**: A row MUST be at most 200px tall; the comment text MUST be clamped to four lines (three with a reply line).
+- **FR-020**: The panel's scrollbar MUST be on its left side, on desktop and mobile.
+- **FR-021**: «К новым ↑» MUST appear when the user scrolls away from the newest comment and MUST disappear, resuming auto-follow, on click or when the user scrolls back to the newest comment (±5 seconds by comment time).
 - **FR-007**: Comment bodies MUST render `@[username:userId]` mentions, URLs, and `||spoiler||` tokens consistently with the site.
 - **FR-008**: Ignored authors MUST soft-hide like CommentCard; hard-ignore from the Chrome extension MUST NOT be implemented.
 - **FR-009**: Unseen comments while the panel is closed MUST update a badge (display cap «9+»); opening clears unseen.
 - **FR-010**: Desktop open state MUST shift main content by the sidebar width; mobile (≤767px) MUST use a full-width overlay.
 - **FR-011**: Navigation from a row MUST use the existing SPA router; mobile overlay MUST close on navigate.
 - **FR-012**: Jumping to a comment on a collapsed pinned shout MUST expand that pin via ShoutCard React state/props (not by poking `localStorage` from the feed module).
-- **FR-013**: Comment buffer and soft-hide reveals MUST be in-memory only. Desktop panel-open MAY persist across refresh via `sessionStorage` (UI preference, not auth). Mobile overlay MUST start closed after refresh and MUST close the panel when navigating away from a feed row (including @mentions). Desktop navigation from the feed MUST keep the panel open.
+- **FR-013**: Comment buffer and reveals (soft-hide, tag blur) MUST be in-memory only. The desktop open/closed state MUST persist in `localStorage` (UI preference, not auth) across refresh and across sign-out/sign-in; the panel is shown only to a signed-in user. Mobile overlay MUST start closed after refresh and MUST close the panel when navigating away from a feed row (including @mentions). Desktop navigation from the feed MUST keep the panel open.
 - **FR-014**: All new user-visible strings MUST be Russian with correct declensions.
 
 ### Key Entities
 
-- **CommentFeedItem**: Client-side row — comment id, shout id, author id/name, content, timestamp, comment attachment flags, shout preview text, shout attachment flags.
-- **ShoutMeta (cache)**: Per-shout preview text + attachment flags used by quote strips.
+- **CommentFeedItem**: Client-side row — comment id, shout id, author id/name/avatar, content, timestamp, comment attachment flag, shout preview text, shout attachment flag, shout tag, reply target + quote.
+- **ShoutSummary**: Parent-shout context sent by the API with every comment (listing and `new_comment`) — id, author id, content, deleted flag, visibility tag, has-media flag.
 
 ## Success Criteria *(mandatory)*
 
@@ -136,13 +165,13 @@ On viewports ≤767px the open panel covers the full width as an overlay (main c
 
 - **SC-001**: A signed-in user can open the comments feed and see recent comments within one hydrate round-trip of opening (or immediately if already hydrated).
 - **SC-002**: New comments from other users appear in the open panel without a page reload.
-- **SC-003**: No row ever renders a broken media image; attachment presence is always the «[медиа]» label.
+- **SC-003**: No row ever renders a broken media image; attachment presence is always the media icon.
 - **SC-004**: Guests never see the toggle; ignored authors are soft-hidden.
 - **SC-005**: Jump-to-comment works for normal and collapsed-pinned shouts on desktop and mobile.
 
 ## Assumptions
 
-- Existing `GET /api/v1/shouts` + `enrichFeed()` already nests comments suitable for hydrate; no new API endpoint is required.
-- `SSEProvider` already emits the needed events for authenticated users.
+- The shouts feed cannot filter out the viewer's own comments or own shouts, so the feed uses its own endpoint, `GET /api/v1/comments`.
+- `SSEProvider` already delivers the needed events to authenticated users; `new_comment` and `edit_comment` are extended with the shout summary and the refreshed reply quote.
 - Russian UI copy matches the extension strings already in production use on VopleXtender.
 - Pin collapse continues to use its existing `localStorage` key inside ShoutCard only.

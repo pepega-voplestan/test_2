@@ -1,18 +1,9 @@
 import type { GalleryItem, ShoutMedia } from '../types';
 
-export const MEDIA_LABEL = '[медиа]';
-
-/** Drop legacy stubs that are not real shout preview text. */
-export function sanitizeShoutPreviewText(text: unknown): string {
-  const t = String(text || '').trim();
-  if (!t || t === MEDIA_LABEL || t === '(пусто)' || t === '…' || t === '...') return '';
-  return t;
-}
-
 /**
  * Compact one-line text for shout quote strip.
  * Keeps ||spoilers|| and @[name:id] for InlineSpoiler / mention render;
- * trailing media URLs dropped — attachments use MEDIA_LABEL.
+ * trailing media URLs dropped — attachments are shown as the media icon.
  * Truncates by visible length without cutting mid-spoiler / mid-mention.
  */
 export function previewText(content: string): string {

@@ -5,42 +5,118 @@ import {
   useCommentFeed,
   type CommentFeedItem,
 } from '../context/CommentFeedContext';
+import { useContentPreferences, type ContentPreferences } from '../context/ContentPreferencesContext';
 import { useIgnoredUsers } from '../context/IgnoredUsersContext';
 import { navigateTo } from '../hooks/useRoute';
 import type { CommentQuote } from '../types';
-import { MEDIA_LABEL } from '../utils/commentFeedPreview';
 import { formatCommentFeedTime } from '../utils/commentFeedTime';
-import { renderCommentFeedContent } from '../utils/renderContent';
+import { BLURRED_TEXT_CLASS, renderCommentFeedContent } from '../utils/renderContent';
 
 const STICK_TOP_PX = 48;
+/** A row this close in time to the newest comment counts as "at the newest". */
+const NEWEST_TOLERANCE_MS = 5000;
+const REVEAL_TITLE = 'Нажмите, чтобы показать';
 
-function MediaLabel({
-  href,
-  onNavigate,
-  className = '',
-}: {
-  href?: string;
-  onNavigate?: (href: string) => void;
-  className?: string;
-}) {
-  const base =
-    'inline-block mt-[0.1875rem] text-[0.5625rem] leading-3 font-medium text-th-text-4';
-  if (!href) {
-    return <span className={`${base} ${className}`.trim()}>{MEDIA_LABEL}</span>;
-  }
+type Navigate = (href: string) => void;
+
+// Same rule as ShoutCard: a spoiler is always hidden, NSFW and politics follow the profile settings.
+function tagHidesContent(tag: CommentFeedItem['shoutTag'], prefs: ContentPreferences): boolean {
+  if (tag === 'spoiler') return true;
+  if (tag === 'nsfw') return !prefs.showNsfw;
+  if (tag === 'politics') return !prefs.showPolitics;
+  return false;
+}
+
+function hasModifier(e: React.MouseEvent): boolean {
+  return e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
+}
+
+function MediaIcon({ blurred, className = '' }: { blurred: boolean; className?: string }) {
   return (
-    <button
-      type="button"
-      className={`${base} hover:text-th-text-2 hover:underline underline-offset-2 text-left ${className}`.trim()}
-      title="Перейти к комментарию"
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      role="img"
+      aria-label="Медиа"
+      data-testid="comment-feed-media-icon"
+      className={`shrink-0 w-3 h-3 text-th-text-4 ${blurred ? BLURRED_TEXT_CLASS : ''} ${className}`.trim()}
+    >
+      <title>Медиа</title>
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M4 3a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V5a2 2 0 00-2-2H4zm12 12H4l4-8 3 6 2-4 3 6z"
+      />
+    </svg>
+  );
+}
+
+function ProfileLink({
+  userId,
+  onNavigate,
+  className,
+  children,
+}: {
+  userId: string;
+  onNavigate: Navigate;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const href = `/profile/${userId}`;
+  return (
+    <a
+      href={href}
+      title="Открыть профиль"
+      className={className}
       onClick={(e) => {
-        e.preventDefault();
         e.stopPropagation();
-        (onNavigate || navigateTo)(href);
+        if (hasModifier(e)) return;
+        e.preventDefault();
+        onNavigate(href);
       }}
     >
-      {MEDIA_LABEL}
-    </button>
+      {children}
+    </a>
+  );
+}
+
+/** Clickable area of a row. Links inside it (profile, @mention) keep their own target. */
+function NavZone({
+  href,
+  title,
+  testId,
+  className,
+  onNavigate,
+  children,
+}: {
+  href: string;
+  title: string;
+  testId: string;
+  className: string;
+  onNavigate: Navigate;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="link"
+      tabIndex={0}
+      title={title}
+      data-feed-zone=""
+      data-testid={testId}
+      className={`cursor-pointer ${className}`}
+      onClick={(e) => {
+        if (hasModifier(e) || (e.target as HTMLElement).closest('a')) return;
+        onNavigate(href);
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        onNavigate(href);
+      }}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -49,7 +125,7 @@ function IgnoreOverlay({ onReveal }: { onReveal: () => void }) {
     <button
       type="button"
       data-testid="comment-feed-ignore-overlay"
-      title="Нажмите, чтобы показать"
+      title={REVEAL_TITLE}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -70,13 +146,7 @@ function IgnoreOverlay({ onReveal }: { onReveal: () => void }) {
   );
 }
 
-function FeedAvatar({
-  item,
-  onNavigate,
-}: {
-  item: CommentFeedItem;
-  onNavigate: (href: string) => void;
-}) {
+function FeedAvatar({ item, onNavigate }: { item: CommentFeedItem; onNavigate: Navigate }) {
   const initial = (item.name || '?').trim().charAt(0).toUpperCase() || '?';
   const [broken, setBroken] = useState(false);
   const showImg = Boolean(item.avatar) && !broken;
@@ -101,18 +171,13 @@ function FeedAvatar({
   }
 
   return (
-    <a
-      href={`/profile/${item.userId}`}
-      title="Открыть профиль"
+    <ProfileLink
+      userId={item.userId}
+      onNavigate={onNavigate}
       className={`${className} hover:ring-1 hover:ring-th-border`}
-      onClick={(e) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-        e.preventDefault();
-        onNavigate(`/profile/${item.userId}`);
-      }}
     >
       {inner}
-    </a>
+    </ProfileLink>
   );
 }
 
@@ -120,52 +185,19 @@ function FeedReplyQuote({
   shoutId,
   replyToId,
   quote,
+  blurred,
   onNavigate,
 }: {
   shoutId: string;
-  replyToId: string | null;
+  replyToId: string;
   quote: CommentQuote | null;
-  onNavigate: (href: string) => void;
+  blurred: boolean;
+  onNavigate: Navigate;
 }) {
   const { isIgnored } = useIgnoredUsers();
-  if (!replyToId && !quote) return null;
-
-  const authorId = quote?.author?.id || '';
-  const quoteIgnored = Boolean(authorId && isIgnored(authorId));
-  const clickable = Boolean(replyToId && quote && !quote.deleted && !quoteIgnored);
-
-  let body: React.ReactNode;
-  if (quoteIgnored) {
-    body = (
-      <span className="italic overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
-        Ответ на комментарий игнорируемого пользователя
-      </span>
-    );
-  } else if (!quote || quote.deleted) {
-    body = (
-      <span className="italic overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
-        Комментарий удалён
-      </span>
-    );
-  } else {
-    body = (
-      <>
-        {quote.author?.name ? (
-          <span className="shrink-0 font-semibold text-blue-400">@{quote.author.name}:&nbsp;</span>
-        ) : null}
-        <span
-          className={`overflow-hidden text-ellipsis whitespace-nowrap min-w-0 ${
-            quote.mediaOnly ? 'italic' : ''
-          }`}
-        >
-          {quote.text || ''}
-        </span>
-      </>
-    );
-  }
 
   const className =
-    'flex items-center gap-[0.1875rem] pr-[0.375rem] mb-[0.2625rem] rounded-[0.1875rem] bg-th-inset/40 text-th-text-4 text-[0.5625rem] leading-3 overflow-hidden max-w-full w-full box-border text-left border-0';
+    'flex items-center gap-[0.1875rem] pr-[0.375rem] mb-[0.2625rem] rounded-[0.1875rem] bg-th-inset/40 text-th-text-4 text-[0.5625rem] leading-3 overflow-hidden w-full';
 
   const icon = (
     <svg
@@ -183,141 +215,133 @@ function FeedReplyQuote({
     </svg>
   );
 
-  const content = (
-    <>
-      {icon}
-      <div className="flex items-baseline min-w-0 overflow-hidden flex-1">{body}</div>
-    </>
-  );
-
-  if (clickable && replyToId) {
+  const quoteIgnored = Boolean(quote?.author && isIgnored(quote.author.id));
+  if (!quote || quote.deleted || quoteIgnored) {
     return (
-      <button
-        type="button"
-        data-testid="comment-feed-reply"
-        title="Перейти к комментарию"
-        className={`${className} cursor-pointer hover:bg-th-inset/70`}
-        style={{ WebkitTapHighlightColor: 'transparent' }}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onNavigate(`/shout/${shoutId}?comment=${replyToId}`);
-        }}
-      >
-        {content}
-      </button>
+      <div className={className} data-testid="comment-feed-reply">
+        {icon}
+        <span className="italic truncate min-w-0">
+          {quoteIgnored ? 'Ответ на комментарий игнорируемого пользователя' : 'Комментарий удалён'}
+        </span>
+      </div>
     );
   }
 
   return (
-    <div className={className} data-testid="comment-feed-reply">
-      {content}
-    </div>
+    <NavZone
+      href={`/shout/${shoutId}?comment=${replyToId}`}
+      title={blurred ? REVEAL_TITLE : 'Перейти к комментарию'}
+      testId="comment-feed-reply"
+      className={`${className} hover:bg-th-inset/70`}
+      onNavigate={onNavigate}
+    >
+      {icon}
+      {quote.author ? (
+        <ProfileLink
+          userId={quote.author.id}
+          onNavigate={onNavigate}
+          className="shrink-0 font-semibold text-blue-400 hover:underline"
+        >
+          @{quote.author.name}:
+        </ProfileLink>
+      ) : null}
+      {/* A media-only quote is just the icon; its placeholder text is for the main feed. */}
+      {!quote.mediaOnly && quote.text ? (
+        <span className={`truncate min-w-0 ${blurred ? BLURRED_TEXT_CLASS : ''}`.trim()}>
+          {quote.text}
+        </span>
+      ) : null}
+      {quote.mediaOnly || quote.hasMedia ? <MediaIcon blurred={blurred} /> : null}
+    </NavZone>
   );
 }
 
 function FeedRow({
   item,
   softHidden,
-  onReveal,
+  tagHidden,
+  onRevealIgnored,
+  onRevealTag,
   onNavigate,
-  metaResolved,
 }: {
   item: CommentFeedItem;
   softHidden: boolean;
-  onReveal: () => void;
-  onNavigate: (href: string) => void;
-  metaResolved: boolean;
+  tagHidden: boolean;
+  onRevealIgnored: () => void;
+  onRevealTag: () => void;
+  onNavigate: Navigate;
 }) {
   const commentHref = `/shout/${item.shoutId}?comment=${item.id}`;
   const shoutHref = `/shout/${item.shoutId}`;
+  const renderOptions = { onMentionNavigate: onNavigate, blurred: tagHidden };
 
-  let quoteBody: React.ReactNode;
-  if (item.shoutPreview) {
-    quoteBody = (
-      <div className="overflow-hidden text-ellipsis whitespace-nowrap w-full direction-ltr [unicode-bidi:isolate]">
-        {renderCommentFeedContent(item.shoutPreview, onNavigate)}
-      </div>
-    );
-  } else if (item.shoutHasMedia) {
-    quoteBody = null;
-  } else if (metaResolved) {
-    quoteBody = <div className="overflow-hidden text-ellipsis whitespace-nowrap w-full">—</div>;
-  } else {
-    quoteBody = <div className="overflow-hidden whitespace-nowrap w-full">&nbsp;</div>;
-  }
+  // Capture phase, so the first hit on a hidden row only reveals it — whatever it
+  // landed on (zone, inline spoiler). Profile and @mention links stay direct.
+  const revealInsteadOfActing = (e: React.SyntheticEvent) => {
+    const target = e.target as HTMLElement;
+    if (!target.closest('[data-feed-zone]') || target.closest('a')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onRevealTag();
+  };
 
   return (
     <article
-      className="block px-3 py-[10.5px] rounded-[0.5625rem] mb-3 bg-th-feed"
+      className="block px-3 py-[10.5px] rounded-[0.5625rem] mb-3 bg-th-feed max-h-[200px] overflow-hidden"
       data-testid="comment-feed-row"
       data-comment-id={item.id}
+      onClickCapture={tagHidden ? revealInsteadOfActing : undefined}
+      onKeyDownCapture={
+        tagHidden
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') revealInsteadOfActing(e);
+            }
+          : undefined
+      }
     >
-      <div
-        role="link"
-        tabIndex={0}
-        title="Перейти к воплю"
-        data-testid="comment-feed-shout-quote"
-        className="flex flex-col gap-[0.2625rem] no-underline text-th-text-4 text-[0.5625rem] leading-3 font-normal mb-[7.5px] px-[0.375rem] py-[0.1875rem] rounded-[0.1875rem] bg-th-inset/40 hover:bg-th-inset/70 cursor-pointer"
-        onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-          const t = e.target as HTMLElement;
-          if (
-            t.closest(
-              'a, [title="Нажмите, чтобы раскрыть спойлер"], [title="Нажмите, чтобы скрыть"]',
-            )
-          ) {
-            return;
-          }
-          e.preventDefault();
-          onNavigate(shoutHref);
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' && e.key !== ' ') return;
-          const t = e.target as HTMLElement;
-          if (
-            t.closest(
-              'a, [title="Нажмите, чтобы раскрыть спойлер"], [title="Нажмите, чтобы скрыть"]',
-            )
-          ) {
-            return;
-          }
-          e.preventDefault();
-          onNavigate(shoutHref);
-        }}
+      <NavZone
+        href={shoutHref}
+        title={tagHidden ? REVEAL_TITLE : 'Перейти к воплю'}
+        testId="comment-feed-shout-quote"
+        className="flex items-center gap-1 min-w-0 text-th-text-4 text-[0.5625rem] leading-3 font-normal mb-[7.5px] px-[0.375rem] py-[0.1875rem] rounded-[0.1875rem] bg-th-inset/40 hover:bg-th-inset/70"
+        onNavigate={onNavigate}
       >
-        {quoteBody}
-        {item.shoutHasMedia && <MediaLabel className="mt-0" />}
-      </div>
+        {item.shoutPreview ? (
+          <span className="truncate min-w-0 [unicode-bidi:isolate]">
+            {renderCommentFeedContent(item.shoutPreview, renderOptions)}
+          </span>
+        ) : item.shoutHasMedia ? null : (
+          <span>—</span>
+        )}
+        {item.shoutHasMedia ? <MediaIcon blurred={tagHidden} /> : null}
+      </NavZone>
 
       <div className="border-l-[1.5px] border-th-border-2 pl-3">
         {softHidden ? (
-          <IgnoreOverlay onReveal={onReveal} />
+          <IgnoreOverlay onReveal={onRevealIgnored} />
         ) : (
           <>
-            <FeedReplyQuote
-              shoutId={item.shoutId}
-              replyToId={item.replyToId}
-              quote={item.quote}
-              onNavigate={onNavigate}
-            />
+            {item.replyToId ? (
+              <FeedReplyQuote
+                shoutId={item.shoutId}
+                replyToId={item.replyToId}
+                quote={item.quote}
+                blurred={tagHidden}
+                onNavigate={onNavigate}
+              />
+            ) : null}
 
             <div className="flex items-center gap-[0.375rem] mb-[0.2625rem] min-w-0">
               <FeedAvatar item={item} onNavigate={onNavigate} />
               <div className="flex-1 min-w-0 flex items-baseline flex-wrap gap-[0.375rem]">
                 {item.userId ? (
-                  <a
-                    href={`/profile/${item.userId}`}
-                    title="Открыть профиль"
+                  <ProfileLink
+                    userId={item.userId}
+                    onNavigate={onNavigate}
                     className="text-[0.65625rem] leading-[0.9375rem] font-bold text-th-text-2 truncate max-w-[70%] hover:underline underline-offset-2"
-                    onClick={(e) => {
-                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                      e.preventDefault();
-                      onNavigate(`/profile/${item.userId}`);
-                    }}
                   >
                     {item.name || '…'}
-                  </a>
+                  </ProfileLink>
                 ) : (
                   <span className="text-[0.65625rem] leading-[0.9375rem] font-bold text-th-text-2 truncate max-w-[70%]">
                     {item.name || '…'}
@@ -332,41 +356,43 @@ function FeedRow({
               </div>
             </div>
 
-            {item.content ? (
-              <div
-                role="link"
-                tabIndex={0}
-                title="Перейти к комментарию"
-                className="text-th-text-2 text-[11.25px] font-normal leading-relaxed break-words whitespace-pre-wrap cursor-pointer line-clamp-4 direction-ltr [unicode-bidi:isolate]"
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  const t = e.target as HTMLElement;
-                  if (
-                    t.closest(
-                      'a, [title="Нажмите, чтобы раскрыть спойлер"], [title="Нажмите, чтобы скрыть"]',
-                    )
-                  ) {
-                    return;
-                  }
-                  onNavigate(commentHref);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onNavigate(commentHref);
-                  }
-                }}
+            {item.content || item.hasMedia ? (
+              <NavZone
+                href={commentHref}
+                title={tagHidden ? REVEAL_TITLE : 'Перейти к комментарию'}
+                testId="comment-feed-body"
+                // items-end keeps the icon on the last text line even when the text is clamped.
+                className="flex items-end gap-1"
+                onNavigate={onNavigate}
               >
-                {renderCommentFeedContent(item.content, onNavigate)}
-              </div>
+                {item.content ? (
+                  <div
+                    className={`min-w-0 text-th-text-2 text-[11.25px] font-normal leading-relaxed break-words whitespace-pre-wrap [unicode-bidi:isolate] ${
+                      // The reply line takes one of the row's six lines.
+                      item.replyToId ? 'line-clamp-3' : 'line-clamp-4'
+                    }`}
+                  >
+                    {renderCommentFeedContent(item.content, renderOptions)}
+                  </div>
+                ) : null}
+                {item.hasMedia ? <MediaIcon blurred={tagHidden} className="mb-[3px]" /> : null}
+              </NavZone>
             ) : null}
-
-            {item.hasMedia ? <MediaLabel href={commentHref} onNavigate={onNavigate} /> : null}
           </>
         )}
       </div>
     </article>
   );
+}
+
+function topVisibleRowIsNearNewest(list: HTMLElement, items: CommentFeedItem[]): boolean {
+  if (!items.length) return false;
+  const listTop = list.getBoundingClientRect().top;
+  const rows = Array.from(list.querySelectorAll<HTMLElement>('[data-comment-id]'));
+  const topRow = rows.find((row) => row.getBoundingClientRect().bottom > listTop);
+  const topItem = topRow && items.find((item) => item.id === topRow.dataset.commentId);
+  if (!topItem) return false;
+  return Date.parse(items[0].timestamp) - Date.parse(topItem.timestamp) <= NEWEST_TOLERANCE_MS;
 }
 
 const CommentFeedPanel: React.FC = () => {
@@ -378,13 +404,16 @@ const CommentFeedPanel: React.FC = () => {
     setStickToTop,
     isSoftHidden,
     revealIgnored,
-    shoutMetaResolved,
   } = useCommentFeed();
+  const { prefs } = useContentPreferences();
 
+  const [revealedTagIds, setRevealedTagIds] = useState<Set<string>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
+  const lastScrollTopRef = useRef(0);
 
   useEffect(() => {
     if (!panelOpen || !stickToTop) return;
+    lastScrollTopRef.current = 0;
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [panelOpen, stickToTop, items]);
 
@@ -397,12 +426,22 @@ const CommentFeedPanel: React.FC = () => {
   const onListScroll = () => {
     const list = listRef.current;
     if (!list) return;
-    setStickToTop(list.scrollTop <= STICK_TOP_PX);
+    const scrollingUp = list.scrollTop < lastScrollTopRef.current;
+    lastScrollTopRef.current = list.scrollTop;
+    // The time tolerance only counts while moving toward the newest row; otherwise a
+    // burst of near-simultaneous comments would pin the list and block scrolling away.
+    setStickToTop(
+      list.scrollTop <= STICK_TOP_PX || (scrollingUp && topVisibleRowIsNearNewest(list, items)),
+    );
   };
 
   const jumpToNewest = () => {
     setStickToTop(true);
     if (listRef.current) listRef.current.scrollTop = 0;
+  };
+
+  const revealTag = (commentId: string) => {
+    setRevealedTagIds((prev) => new Set(prev).add(commentId));
   };
 
   if (!panelOpen) return null;
@@ -452,28 +491,32 @@ const CommentFeedPanel: React.FC = () => {
             </button>
           )}
 
+          {/* rtl on the scroller puts its scrollbar on the left; the content flips back to ltr. */}
           <div
             ref={listRef}
             data-testid="comment-feed-list"
-            className="flex-1 overflow-y-auto overscroll-contain p-2 min-h-0"
+            className="flex-1 overflow-y-auto overscroll-contain min-h-0 [direction:rtl]"
             onScroll={onListScroll}
           >
-            {items.length === 0 ? (
-              <div className="px-3 py-6 text-center text-th-text-4 text-[13px]">
-                Пока нет комментов — ждём обновления…
-              </div>
-            ) : (
-              items.map((item) => (
-                <FeedRow
-                  key={item.id}
-                  item={item}
-                  softHidden={isSoftHidden(item)}
-                  onReveal={() => revealIgnored(item.id)}
-                  onNavigate={onNavigate}
-                  metaResolved={shoutMetaResolved(item.shoutId)}
-                />
-              ))
-            )}
+            <div className="p-2 [direction:ltr]">
+              {items.length === 0 ? (
+                <div className="px-3 py-6 text-center text-th-text-4 text-[13px]">
+                  Пока нет комментов — ждём обновления…
+                </div>
+              ) : (
+                items.map((item) => (
+                  <FeedRow
+                    key={item.id}
+                    item={item}
+                    softHidden={isSoftHidden(item)}
+                    tagHidden={tagHidesContent(item.shoutTag, prefs) && !revealedTagIds.has(item.id)}
+                    onRevealIgnored={() => revealIgnored(item.id)}
+                    onRevealTag={() => revealTag(item.id)}
+                    onNavigate={onNavigate}
+                  />
+                ))
+              )}
+            </div>
           </div>
         </div>
       </aside>

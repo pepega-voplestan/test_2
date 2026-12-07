@@ -79,7 +79,7 @@ make prod             # Docker production (ports 80/443)
 | Change media file reclamation | `workers/src/jobs/media-reclaim.ts` (unreachable/orphaned) + `image-variant-expiry.ts` / `video-expiry.ts` (age-based) + `workers/src/helpers/reclaim.ts` — `performReclaim` (crash-safe removal, sole deletion path) + `media-refs.ts` (what protects media) + `retention.ts` (the two age windows, constants not env) |
 | Change char counting logic | `api/src/helpers/common.js` + `web/tests/unit/effectiveLength.test.ts` |
 | Add a new context provider | Follow order in `web/App.tsx` (see provider order in [web docs](docs/web.md)) |
-| Change live comments sidebar | `web/context/CommentFeedContext.tsx` + `CommentFeedPanel.tsx` / `CommentFeedToggle.tsx` + Header slot (feature 012) |
+| Change live comments sidebar | `web/context/CommentFeedContext.tsx` + `CommentFeedPanel.tsx` / `CommentFeedToggle.tsx` + Header slot; data from `GET /comments` and the `new_comment`/`edit_comment` payloads in `api/src/routes/comments.js` (feature 012) |
 | Extend search (add type) | `api/src/routes/search.js` — add handler to `searchHandlers` map + Zod enum |
 
 <!-- ESSENTIAL:END -->

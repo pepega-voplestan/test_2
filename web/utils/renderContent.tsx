@@ -29,7 +29,11 @@ type RenderInlineOptions = {
    * can keep the panel open; mobile callers close the overlay themselves.
    */
   onMentionNavigate?: (href: string) => void;
+  /** Blur everything except @mention links (sidebar rows under a tagged shout). */
+  blurred?: boolean;
 };
+
+export const BLURRED_TEXT_CLASS = 'blur-sm select-none';
 
 function renderMentionsAndUrls(
   text: string,
@@ -38,6 +42,14 @@ function renderMentionsAndUrls(
 ): React.ReactNode[] {
   const linkifyUrls = options.linkifyUrls !== false;
   const onMentionNavigate = options.onMentionNavigate;
+  const plainText = (part: string, key: string) =>
+    options.blurred ? (
+      <span key={key} className={BLURRED_TEXT_CLASS}>
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={key}>{part}</React.Fragment>
+    );
   const parts = text.split(/((?:@\[[^\]]+:[^\]]+\])|(?:@[a-zA-Z0-9_-]+)|(?:https?:\/\/[^\s]+))/);
   return parts.map((part, i) => {
     if (!part) return null;
@@ -63,9 +75,7 @@ function renderMentionsAndUrls(
       );
     }
     if (/^https?:\/\//.test(part)) {
-      if (!linkifyUrls) {
-        return <React.Fragment key={`${keyPrefix}-${i}`}>{part}</React.Fragment>;
-      }
+      if (!linkifyUrls) return plainText(part, `${keyPrefix}-${i}`);
       return (
         <a
           key={`${keyPrefix}-${i}`}
@@ -81,12 +91,15 @@ function renderMentionsAndUrls(
     }
     if (/^@[a-zA-Z0-9_-]+$/.test(part)) {
       return (
-        <span key={`${keyPrefix}-${i}`} className="text-sky-500">
+        <span
+          key={`${keyPrefix}-${i}`}
+          className={`text-sky-500 ${options.blurred ? BLURRED_TEXT_CLASS : ''}`.trim()}
+        >
           {part}
         </span>
       );
     }
-    return <React.Fragment key={`${keyPrefix}-${i}`}>{part}</React.Fragment>;
+    return plainText(part, `${keyPrefix}-${i}`);
   });
 }
 
@@ -116,7 +129,7 @@ export function renderCommentContent(
 /** Sidebar feed: spoilers + mentions, URLs as plain text. */
 export function renderCommentFeedContent(
   text: string,
-  onMentionNavigate?: (href: string) => void,
+  options: Pick<RenderInlineOptions, 'onMentionNavigate' | 'blurred'> = {},
 ): React.ReactNode {
-  return renderCommentContent(text, { linkifyUrls: false, onMentionNavigate });
+  return renderCommentContent(text, { ...options, linkifyUrls: false });
 }

@@ -80,6 +80,37 @@
 
 ---
 
+## Phase 9: Rework against the product brief (revision 2026-12-07)
+
+Supersedes the hydrate source, buffer size, media label and persistence of phases 2–7 (see spec revision note).
+
+### API
+
+- [X] T023 `GET /api/v1/comments` in `api/src/routes/comments.js`: flat newest-first listing, `limit` ≤ 100, `excludeMine` / `excludeMyShouts` (401 without session), live comments on live shouts only; `commentsListSchema` in `api/src/helpers/validation.js`; index `comments(created_at)` + migration.
+- [X] T024 [P] Shared DTO helpers: `enrichComments` + `buildShoutSummary` in `api/src/helpers/feed.js`, `buildCommentQuote` (adds `hasMedia`) in `api/src/helpers/common.js`.
+- [X] T025 `new_comment` carries the `shout` summary; `edit_comment` carries the refreshed reply `quote`.
+- [X] T026 Integration tests in `api/tests/integration/comments.test.js`: listing filters, shout summary (tag, media, reclaimed media), deleted-shout exclusion, `limit=100`, both broadcast payloads.
+
+### Web — data (US1, US2)
+
+- [X] T027 `CommentFeedContext`: hydrate from `/comments?limit=100&excludeMine=true&excludeMyShouts=true`, buffer 100, shout data kept on the item (no separate shout cache), discard a response for a previous viewer.
+- [X] T028 SSE: drop own / own-shout / deleted-shout `new_comment`; `delete_shout` + `remove_shout` remove the shout's rows; `edit_comment` / `delete_comment` update reply lines quoting that comment.
+- [X] T029 Open/closed preference in `localStorage`, kept across sign-out; panel rendered only for a signed-in user; mobile never reads or writes the key.
+
+### Web — panel (US1, US4, US6)
+
+- [X] T030 Layout: scrollbar on the left, 200px row cap, text clamp 4 (3 with a reply line), media icon at the end of quote/text or alone.
+- [X] T031 [US6] Tag blur: `spoiler` always, `nsfw` / `politics` per `ContentPreferencesContext`; avatar, nick and mentions stay clear (`blurred` option in `web/utils/renderContent.tsx`); first click reveals, second navigates.
+- [X] T032 [US4] Click targets: reply line → parent comment, `@author` in the reply line → profile; revealing clicks never close the mobile overlay.
+- [X] T033 «К новым ↑»: hide and resume following within 5 seconds of the newest comment when scrolling up.
+- [X] T034 Rewrite `web/tests/unit/CommentFeed.test.tsx` for T027–T033.
+
+### Docs
+
+- [X] T035 Update `docs/api.md`, `docs/web.md`, CLAUDE key-reference row via `/docs`; update spec / plan / data-model / contract / research / quickstart in this folder.
+
+---
+
 ## Dependencies
 
 ```text
@@ -89,6 +120,9 @@ T009 → T014 → T015
 T009 → T016 → T017 → T018
 T007 → T019
 T011..T020 → T021 → T022
+T023 → T025 → T026;  T024 → T023
+T023/T025 → T027 → T028;  T027 → T029
+T027 → T030 → T031/T032/T033 → T034 → T035 → T022
 ```
 
 ## Parallel opportunities

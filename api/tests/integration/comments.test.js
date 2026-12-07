@@ -486,4 +486,233 @@ describe("Comments routes", () => {
       expect(rows).toHaveLength(2);
     });
   });
+
+  // ── SSE payloads consumed by the comments feed ───────────────────────────
+
+  describe("comment broadcasts", () => {
+    async function setup() {
+      const { broadcast } = await import("../../src/sse.js");
+      const author = await createUser({ username: "author", email: "author@test.local" });
+      const commenter = await createUser({ username: "commenter", email: "c@test.local" });
+      const shout = await createShout({ userId: author.id, content: "вопль с тегом" });
+      await getTestPrisma().shout.update({ where: { id: shout.id }, data: { visibility_tag: "politics" } });
+      const agent = await authenticatedAgent(commenter);
+      return { broadcast, author, commenter, shout, agent };
+    }
+
+    it("new_comment carries a summary of the parent shout", async () => {
+      const { broadcast, author, shout, agent } = await setup();
+
+      const res = await agent.post(`/api/v1/shouts/${shout.id}/replies`).send({ content: "привет" });
+      expect(res.status).toBe(200);
+
+      expect(broadcast).toHaveBeenCalledWith("new_comment", expect.objectContaining({
+        commentId: res.body.id,
+        shout: {
+          id: shout.id,
+          userId: author.id,
+          content: "вопль с тегом",
+          isDeleted: false,
+          visibilityTag: "politics",
+          hasMedia: false,
+        },
+      }));
+    });
+
+    it("new_comment marks a soft-deleted parent shout and withholds its content", async () => {
+      const { broadcast, shout, agent } = await setup();
+      await getTestPrisma().shout.update({ where: { id: shout.id }, data: { is_deleted: 1 } });
+
+      await agent.post(`/api/v1/shouts/${shout.id}/replies`).send({ content: "вдогонку" }).expect(200);
+
+      expect(broadcast).toHaveBeenCalledWith("new_comment", expect.objectContaining({
+        shout: expect.objectContaining({ isDeleted: true, content: "", hasMedia: false }),
+      }));
+    });
+
+    it("edit_comment carries the comment's refreshed reply quote", async () => {
+      const { broadcast, commenter, shout, agent } = await setup();
+      const comment = await createComment({ shoutId: shout.id, userId: commenter.id, content: "было" });
+
+      await agent.put(`/api/v1/comments/${comment.id}`).send({ content: "стало" }).expect(200);
+
+      expect(broadcast).toHaveBeenCalledWith("edit_comment", {
+        shoutId: shout.id,
+        commentId: comment.id,
+        content: "стало",
+        quote: {
+          text: "стало",
+          mediaOnly: false,
+          hasMedia: false,
+          deleted: false,
+          author: { id: commenter.id, name: "commenter" },
+        },
+      });
+    });
+  });
+
+  // ── GET /api/v1/comments ─────────────────────────────────────────────────
+
+  describe("GET /api/v1/comments", () => {
+    const at = (minutes) => new Date(Date.UTC(2026, 10, 11, 12, minutes));
+
+    async function setup() {
+      const me = await createUser({ username: "me", email: "me@test.local" });
+      const other = await createUser({ username: "other", email: "other@test.local" });
+      const myShout = await createShout({ userId: me.id, content: "мой вопль" });
+      const otherShout = await createShout({ userId: other.id, content: "чужой вопль" });
+
+      const mineOnMine = await createComment({ shoutId: myShout.id, userId: me.id, created_at: at(1) });
+      const otherOnMine = await createComment({ shoutId: myShout.id, userId: other.id, created_at: at(2) });
+      const mineOnOther = await createComment({ shoutId: otherShout.id, userId: me.id, created_at: at(3) });
+      const otherOnOther = await createComment({ shoutId: otherShout.id, userId: other.id, created_at: at(4) });
+
+      return { me, other, myShout, otherShout, mineOnMine, otherOnMine, mineOnOther, otherOnOther };
+    }
+
+    const ids = (res) => res.body.comments.map((c) => c.id);
+
+    it("lists all live comments newest first without auth", async () => {
+      const s = await setup();
+      await createComment({ shoutId: s.otherShout.id, userId: s.other.id, is_deleted: 1, created_at: at(5) });
+      await createComment({ shoutId: s.otherShout.id, userId: s.other.id, is_deleted: 2, created_at: at(6) });
+
+      const res = await (await request()).get("/api/v1/comments");
+      expect(res.status).toBe(200);
+      expect(ids(res)).toEqual([s.otherOnOther.id, s.mineOnOther.id, s.otherOnMine.id, s.mineOnMine.id]);
+      expect(res.body.hasMore).toBe(false);
+      expect(res.body.nextCursor).toBeNull();
+    });
+
+    it("attaches a summary of the parent shout", async () => {
+      const s = await setup();
+      const res = await (await request()).get("/api/v1/comments");
+      const row = res.body.comments.find((c) => c.id === s.otherOnMine.id);
+      expect(row.shout).toEqual({
+        id: s.myShout.id,
+        userId: s.me.id,
+        content: "мой вопль",
+        isDeleted: false,
+        visibilityTag: "",
+        hasMedia: false,
+      });
+      expect(row.user).toMatchObject({ id: s.other.id, name: "other" });
+    });
+
+    it("reports the parent shout's tag and whether it still has media", async () => {
+      const s = await setup();
+      const prisma = getTestPrisma();
+      const live = await createMedia({ userId: s.me.id });
+      const reclaimed = await createMedia({
+        userId: s.other.id,
+        mediaUrl: "uploads/test/gone.webp",
+        mediaMeta: JSON.stringify({ w: 320, h: 240, reclaimed: { files: true, at: "2026-08-01T00:00:00.000Z" } }),
+      });
+      await prisma.shout.update({ where: { id: s.myShout.id }, data: { visibility_tag: "nsfw" } });
+      await prisma.shoutMedia.create({ data: { shout_id: s.myShout.id, media_id: live.id, position: 0 } });
+      await prisma.shoutMedia.create({ data: { shout_id: s.otherShout.id, media_id: reclaimed.id, position: 0 } });
+
+      const res = await (await request()).get("/api/v1/comments");
+      const onMine = res.body.comments.find((c) => c.id === s.otherOnMine.id);
+      const onOther = res.body.comments.find((c) => c.id === s.otherOnOther.id);
+      expect(onMine.shout).toMatchObject({ visibilityTag: "nsfw", hasMedia: true });
+      expect(onOther.shout).toMatchObject({ visibilityTag: "", hasMedia: false });
+    });
+
+    it("omits comments on a soft-deleted shout", async () => {
+      const s = await setup();
+      await getTestPrisma().shout.update({ where: { id: s.otherShout.id }, data: { is_deleted: 1 } });
+
+      const res = await (await request()).get("/api/v1/comments");
+      expect(ids(res)).toEqual([s.otherOnMine.id, s.mineOnMine.id]);
+    });
+
+    it("marks a reply quote whose comment has both text and media", async () => {
+      const s = await setup();
+      const prisma = getTestPrisma();
+      const media = await createMedia({ userId: s.other.id });
+      await prisma.commentMedia.create({ data: { comment_id: s.otherOnOther.id, media_id: media.id, position: 0 } });
+      const withMedia = await createComment({ shoutId: s.otherShout.id, userId: s.me.id, created_at: at(5) });
+      const withoutMedia = await createComment({ shoutId: s.otherShout.id, userId: s.me.id, created_at: at(6) });
+      await prisma.comment.update({ where: { id: withMedia.id }, data: { reply_to: s.otherOnOther.id } });
+      await prisma.comment.update({ where: { id: withoutMedia.id }, data: { reply_to: s.mineOnOther.id } });
+
+      const res = await (await request()).get("/api/v1/comments");
+      const quoteOf = (id) => res.body.comments.find((c) => c.id === id).quote;
+      expect(quoteOf(withMedia.id)).toMatchObject({ hasMedia: true, mediaOnly: false, deleted: false });
+      expect(quoteOf(withoutMedia.id)).toMatchObject({ hasMedia: false, deleted: false });
+    });
+
+    it("accepts the comments-feed page size of 100", async () => {
+      await setup();
+      const res = await (await request()).get("/api/v1/comments?limit=100");
+      expect(res.status).toBe(200);
+      expect(ids(res)).toHaveLength(4);
+    });
+
+    it("sort=old returns oldest first", async () => {
+      const s = await setup();
+      const res = await (await request()).get("/api/v1/comments?sort=old");
+      expect(ids(res)).toEqual([s.mineOnMine.id, s.otherOnMine.id, s.mineOnOther.id, s.otherOnOther.id]);
+    });
+
+    it("paginates with cursor in both directions", async () => {
+      const s = await setup();
+      const client = await request();
+
+      const first = await client.get("/api/v1/comments?limit=3");
+      expect(ids(first)).toEqual([s.otherOnOther.id, s.mineOnOther.id, s.otherOnMine.id]);
+      expect(first.body.hasMore).toBe(true);
+      const second = await client.get(`/api/v1/comments?limit=3&cursor=${first.body.nextCursor}`);
+      expect(ids(second)).toEqual([s.mineOnMine.id]);
+      expect(second.body.hasMore).toBe(false);
+
+      const oldFirst = await client.get("/api/v1/comments?sort=old&limit=3");
+      const oldSecond = await client.get(`/api/v1/comments?sort=old&limit=3&cursor=${oldFirst.body.nextCursor}`);
+      expect(ids(oldSecond)).toEqual([s.otherOnOther.id]);
+    });
+
+    it("excludeMine drops the current user's comments", async () => {
+      const s = await setup();
+      const agent = await authenticatedAgent(s.me);
+      const res = await agent.get("/api/v1/comments?excludeMine=true");
+      expect(ids(res)).toEqual([s.otherOnOther.id, s.otherOnMine.id]);
+    });
+
+    it("excludeMyShouts drops comments on the current user's shouts", async () => {
+      const s = await setup();
+      const agent = await authenticatedAgent(s.me);
+      const res = await agent.get("/api/v1/comments?excludeMyShouts=true");
+      expect(ids(res)).toEqual([s.otherOnOther.id, s.mineOnOther.id]);
+    });
+
+    it("both flags leave only others' comments on others' shouts", async () => {
+      const s = await setup();
+      const agent = await authenticatedAgent(s.me);
+      const res = await agent.get("/api/v1/comments?excludeMine=true&excludeMyShouts=true");
+      expect(ids(res)).toEqual([s.otherOnOther.id]);
+    });
+
+    it("treats excludeMine=false as off", async () => {
+      const s = await setup();
+      const agent = await authenticatedAgent(s.me);
+      const res = await agent.get("/api/v1/comments?excludeMine=false");
+      expect(res.body.comments).toHaveLength(4);
+    });
+
+    it("returns 401 for exclusion flags without a session", async () => {
+      await setup();
+      const client = await request();
+      expect((await client.get("/api/v1/comments?excludeMine=true")).status).toBe(401);
+      expect((await client.get("/api/v1/comments?excludeMyShouts=true")).status).toBe(401);
+    });
+
+    it("returns 400 for invalid query params", async () => {
+      const client = await request();
+      expect((await client.get("/api/v1/comments?sort=popular")).status).toBe(400);
+      expect((await client.get("/api/v1/comments?limit=101")).status).toBe(400);
+      expect((await client.get("/api/v1/comments?cursor=yesterday")).status).toBe(400);
+      expect((await client.get("/api/v1/comments?excludeMine=1")).status).toBe(400);
+    });
+  });
 });

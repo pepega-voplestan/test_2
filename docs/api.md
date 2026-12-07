@@ -17,7 +17,7 @@ api/src/
 │   ├── index.js            # Mounts all routers via mountRoutes(app)
 │   ├── auth.js             # Register, login, logout, password reset
 │   ├── shouts.js           # Shout CRUD + replies + single fetch + poll creation
-│   ├── comments.js         # Comment CRUD + reply/mention notifications
+│   ├── comments.js         # Comment CRUD + flat GET /comments listing + reply/mention notifications
 │   ├── likes.js            # Shout and comment like toggles
 │   ├── users.js            # User profile + mentions autocomplete + email change
 │   ├── upload.js           # Media and avatar upload
@@ -28,8 +28,8 @@ api/src/
 │   ├── search.js           # User + shout full-text search via pg_trgm; respects session NSFW/politics prefs
 │   └── socials.js          # Social links CRUD (14 platforms)
 └── helpers/
-    ├── common.js           # asyncHandler, requireAuth, shared middleware
-    ├── feed.js             # enrichFeed: joins users/media/likes/polls onto rows
+    ├── common.js           # asyncHandler, utcTimestamp, buildCommentQuote (reply-quote DTO, shared by feed + comment routes)
+    ├── feed.js             # enrichFeed: joins users/media/likes/polls onto rows; enrichComments: shared comment DTO; buildShoutSummary: parent-shout context sent with a comment
     ├── media.js            # Sharp processing, GIF handling, avatar generation
     ├── mentions.js         # extractMentionedUserIds, buildSnippet
     ├── socials.js          # Platform validation, URL normalization, display extraction
@@ -47,7 +47,8 @@ All prefixed `/api/v1/`. Auth = session cookie required. Full spec at `/api/docs
 | POST | `/auth/register/send-code` | — | Send email code (rate: 20/min; blocked if `registration_open=false`) |
 | POST | `/announcements` | Secret | Replace announcement (requires `ANNOUNCEMENTS_SECRET`; soft-deletes all previous) |
 | GET | `/users/mentions` | — | All non-banned users for @mention autocomplete |
-| GET | `/shouts` | — | `limit`, `offset`, `sortBy=new\|popular`, max 50 |
+| GET | `/shouts` | — | `limit` (default 25, max 50), `sortBy=new\|popular`; `new` paginates by `cursor` (ISO `created_at`), `popular` by `offset` (+ `popularSort=likes\|comments`, 7-day window) |
+| GET | `/comments` | Optional | Flat comment listing (`is_deleted=0` comments on `is_deleted=0` shouts only): `sort=new\|old`, `limit` (default 40, max 100), `cursor` (ISO `created_at`); `excludeMine=true` / `excludeMyShouts=true` drop own comments / comments on own shouts (401 without session). Returns `{ comments, hasMore, nextCursor }`; each item is the feed comment DTO + `shout: { id, userId, content, isDeleted, visibilityTag, hasMedia }` (the shout summary from `buildShoutSummary`; `hasMedia` ignores reclaimed media). Used by the comments feed sidebar (feature 012) with `limit=100` and both exclusion flags |
 | GET | `/search` | — | `q`, `type=shouts\|users`, `userId?`, `limit`, `offset`; NSFW/politics filtered by session prefs (guests default both off); frontend hides from unauthenticated users |
 | PUT | `/shouts/:id` | Yes | Edit shout content (author only, within 60s of creation; `EDIT_WINDOW_MS`) |
 | PUT | `/comments/:id` | Yes | Edit comment content (author only, within 60s of creation; `EDIT_WINDOW_MS`) |
@@ -89,17 +90,18 @@ Single shared `EventSource` in `SSEContext.tsx`. All consumers subscribe via `su
 
 | Event | Payload | Trigger |
 |-------|---------|---------|
-| `new_shout` | Shout object | Shout created |
-| `delete_shout` | `{ id }` | Shout soft-deleted |
-| `new_comment` | Comment object | Comment added |
-| `delete_comment` | `{ id, shoutId }` | Comment soft-deleted |
-| `shout_like` | `{ id, likes }` | Shout like toggled |
-| `comment_like` | `{ id, likes }` | Comment like toggled |
+| `new_shout` | `{ shoutId, userId, shout }` (`shout` = feed shout DTO) | Shout created |
+| `delete_shout` | `{ shoutId, userId }` | Shout soft-deleted while it still has live comments (stays as a placeholder) |
+| `remove_shout` | `{ shoutId, userId }` | Shout soft-deleted with no live comments (disappears entirely) |
+| `new_comment` | `{ shoutId, commentId, userId, comment, shout }` (`comment` = feed comment DTO; `shout` = shout summary, same shape as in `GET /comments`, `isDeleted` true and `content` empty for a soft-deleted shout) | Comment added |
+| `delete_comment` | `{ shoutId, commentId, userId }` | Comment soft-deleted |
+| `shout_like` | `{ shoutId, likes, userId }` | Shout like toggled |
+| `comment_like` | `{ commentId, likes, userId }` | Comment like toggled |
 | `poll_update` | `{ pollId, options: [{ id, votes }], totalVoters }` | Poll vote cast |
 | `pin_shout` | `{ shoutId }` | Admin pins a shout |
 | `unpin_shout` | `{ shoutId }` | Admin unpins a shout |
 | `edit_shout` | `{ shoutId, content }` | Shout content edited by author |
-| `edit_comment` | `{ shoutId, commentId, content }` | Comment content edited by author |
+| `edit_comment` | `{ shoutId, commentId, content, quote }` (`quote` = the edited comment as a reply-quote DTO, so replies quoting it can refresh) | Comment content edited by author |
 
 **Targeted (`broadcastToUser`):**
 
@@ -144,7 +146,7 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 **Comment** (`comments`)
 - `id`, `shout_id`→shouts, `user_id`→users, `content`, `reply_to`→comments? (self-referential "CommentReplies"; SET NULL on delete), `is_deleted`, `created_at`
 - Media lives entirely in `CommentMedia` (see below), same as Shout
-- Indices: `(shout_id, created_at)`, `(user_id)`
+- Indices: `(shout_id, created_at)`, `(created_at)` (global `GET /comments` ordering), `(user_id)`
 
 **Media** (`media`)
 - `id`, `user_id`→users, `media_type` (image|youtube), `media_url` (relative path or video ID), `media_meta` (JSON), `created_at`

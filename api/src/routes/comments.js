@@ -3,9 +3,10 @@ import crypto from "crypto";
 import { prisma } from "../db.js";
 import { requireAuth } from "../auth.js";
 import { broadcast, broadcastToUser } from "../sse.js";
-import { asyncHandler, utcTimestamp, resolveQuoteText } from "../helpers/common.js";
+import { asyncHandler, utcTimestamp, QUOTED_COMMENT_SELECT, buildCommentQuote } from "../helpers/common.js";
 import { extractMentionedUserIds, buildSnippet } from "../helpers/mentions.js";
-import { commentSchema, editCommentSchema, COMMENT_MAX_LENGTH, EDIT_WINDOW_MS } from "../helpers/validation.js";
+import { commentSchema, editCommentSchema, commentsListSchema, COMMENT_MAX_LENGTH, EDIT_WINDOW_MS } from "../helpers/validation.js";
+import { enrichComments, SHOUT_SUMMARY_SELECT, buildShoutSummary } from "../helpers/feed.js";
 import { extractYouTubeId, fetchYouTubeMeta, buildMedia, buildGallery, isMediaReclaimed } from "../helpers/media.js";
 import { attachMedia, resolveMediaIds, isMultiItemEligible, attachmentLimitMessage, reclaimedMediaMessage } from "../helpers/attachments.js";
 
@@ -32,7 +33,7 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
   const shoutId = req.params.id;
   const parent = await prisma.shout.findFirst({
     where: { id: shoutId },
-    select: { id: true, user_id: true, is_deleted: true, visibility_tag: true },
+    select: SHOUT_SUMMARY_SELECT,
   });
   if (!parent)
     return res.status(404).json({ error: "Запись не найдена" });
@@ -61,17 +62,7 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
   if (replyToId) {
     referencedComment = await prisma.comment.findUnique({
       where: { id: replyToId },
-      select: {
-        id: true,
-        shout_id: true,
-        is_deleted: true,
-        content: true,
-        user: { select: { id: true, username: true } },
-        galleryItems: {
-          where: { position: 0 },
-          select: { media: { select: { media_type: true } } },
-        },
-      },
+      select: { ...QUOTED_COMMENT_SELECT, shout_id: true },
     });
     if (!referencedComment || referencedComment.shout_id !== shoutId) {
       return res.status(400).json({ error: "Комментарий для цитирования не найден" });
@@ -184,11 +175,7 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
     },
   });
 
-  const quote = referencedComment
-    ? referencedComment.is_deleted > 0
-      ? { text: "Комментарий удалён", deleted: true, author: null }
-      : { ...resolveQuoteText(referencedComment.content, referencedComment.galleryItems[0]?.media), deleted: false, author: { id: referencedComment.user.id, name: referencedComment.user.username } }
-    : null;
+  const quote = referencedComment ? buildCommentQuote(referencedComment) : null;
 
   const commentDto = {
     id: comment.id,
@@ -211,7 +198,15 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
   };
 
   console.log(`[Comments] Comment ${id} on shout ${shoutId} by ${req.session.user.name}, media=${finalMediaId || "none"}`);
-  broadcast("new_comment", { shoutId, commentId: id, userId: req.session.user.id, comment: commentDto });
+  // `shout` lets a listener that never loaded the shout (comments feed) quote it
+  // and decide by its author/tag whether to show the comment at all.
+  broadcast("new_comment", {
+    shoutId,
+    commentId: id,
+    userId: req.session.user.id,
+    comment: commentDto,
+    shout: buildShoutSummary(parent),
+  });
 
   const rawMentionedIds = extractMentionedUserIds(content, req.session.user.id);
   // If the shout is deleted, suppress all notifications to its author
@@ -339,6 +334,54 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
   });
 }));
 
+/* GET /comments — flat comment listing, cursor-paginated by created_at
+ *   Query params:
+ *     sort             — new (default) | old
+ *     limit            — page size, default 40, max 100
+ *     cursor           — ISO timestamp of the last comment on the previous page
+ *     excludeMine      — true: drop the current user's own comments (auth required)
+ *     excludeMyShouts  — true: drop comments on the current user's shouts (auth required)
+ *   Comments on soft-deleted shouts are never listed.
+ *   Response: { comments: [CommentDto & { shout: ShoutSummary }], hasMore, nextCursor }
+ */
+router.get("/comments", asyncHandler(async (req, res) => {
+  const parsed = commentsListSchema.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message });
+
+  const { sort, limit, cursor, excludeMine, excludeMyShouts } = parsed.data;
+  const currentUserId = req.session?.user?.id ?? null;
+  if ((excludeMine || excludeMyShouts) && !currentUserId) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  const rows = await prisma.comment.findMany({
+    where: {
+      is_deleted: 0,
+      ...(cursor ? { created_at: sort === "new" ? { lt: cursor } : { gt: cursor } } : {}),
+      ...(excludeMine ? { user_id: { not: currentUserId } } : {}),
+      shout: {
+        is_deleted: 0,
+        ...(excludeMyShouts ? { user_id: { not: currentUserId } } : {}),
+      },
+    },
+    include: {
+      user: { select: { username: true, avatar: true, is_banned: true } },
+      shout: { select: SHOUT_SUMMARY_SELECT },
+    },
+    orderBy: { created_at: sort === "new" ? "desc" : "asc" },
+    take: limit + 1,
+  });
+
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const dtos = await enrichComments(page, currentUserId);
+
+  const comments = dtos.map((dto, i) => ({ ...dto, shout: buildShoutSummary(page[i].shout) }));
+  const nextCursor = hasMore ? utcTimestamp(page[page.length - 1].created_at) : null;
+
+  res.json({ comments, hasMore, nextCursor });
+}));
+
 /* edit comment content (author only, within 1 minute of creation) */
 router.put("/comments/:id", requireAuth, asyncHandler(async (req, res) => {
   const commentId = req.params.id;
@@ -346,7 +389,7 @@ router.put("/comments/:id", requireAuth, asyncHandler(async (req, res) => {
 
   const comment = await prisma.comment.findFirst({
     where: { id: commentId, is_deleted: 0 },
-    select: { id: true, user_id: true, shout_id: true, created_at: true },
+    select: { ...QUOTED_COMMENT_SELECT, user_id: true, shout_id: true, created_at: true },
   });
   if (!comment) return res.status(404).json({ error: "Комментарий не найден" });
   if (comment.user_id !== userId) return res.status(403).json({ error: "Можно редактировать только свои комментарии" });
@@ -365,7 +408,13 @@ router.put("/comments/:id", requireAuth, asyncHandler(async (req, res) => {
   await prisma.comment.update({ where: { id: commentId }, data: { content } });
 
   console.log(`[Comments] Edited comment ${commentId} by ${userId}`);
-  broadcast("edit_comment", { shoutId: comment.shout_id, commentId, content });
+  // `quote` is this comment as its replies quote it, so their reply lines can follow the edit.
+  broadcast("edit_comment", {
+    shoutId: comment.shout_id,
+    commentId,
+    content,
+    quote: buildCommentQuote({ ...comment, content }),
+  });
   res.json({ ok: true });
 }));
 

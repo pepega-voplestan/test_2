@@ -1,37 +1,53 @@
 # Contract: Comment Feed Client Behavior
 
-**Feature**: `012-comments-feed` | **Date**: 2026-11-04
-
-No new HTTP routes. This contract documents client rules against existing APIs and SSE.
+**Feature**: `012-comments-feed` | **Date**: 2026-11-04 | **Revised**: 2026-12-07
 
 ## Hydrate
 
 ```
-GET /api/v1/shouts?limit=40&sortBy=new
+GET /api/v1/comments?limit=100&excludeMine=true&excludeMyShouts=true
 Credentials: include
 ```
 
+**Endpoint**
+
+| Param | Values | Notes |
+|-------|--------|-------|
+| `sort` | `new` (default) \| `old` | Order by `created_at` |
+| `limit` | 1–100, default 40 | Page size |
+| `cursor` | ISO timestamp | `created_at` of the last item of the previous page |
+| `excludeMine` | `true` \| `false` | Drop the session user's own comments; 401 without a session |
+| `excludeMyShouts` | `true` \| `false` | Drop comments on the session user's shouts; 401 without a session |
+
+Only live comments (`is_deleted=0`) on live shouts are listed. Response: `{ comments, hasMore, nextCursor }`; each comment is the feed comment DTO plus `shout: ShoutSummary` (see data-model). Invalid params → 400.
+
 **Response usage**
 
-1. For each shout: remember `ShoutMeta` from `content` (via `previewText`) + attachment flags from `media`/`gallery`.
-2. Flatten `shout.comments[]` into `CommentFeedItem`s.
-3. Take newest 40 of that page as seed candidates.
-4. **Upsert-only merge** into current buffer:
-   - Existing buffer ids keep rows that are missing from the response (SSE may have added them during fetch).
-   - Matching ids update content/meta fields preferring non-empty shout preview / attachment flags.
-5. Re-sort newest-first; slice to 40.
-6. **Do not** remove buffer rows solely because they are absent from this page.
-7. Throttle: skip if last successful hydrate was &lt; 60s ago unless `force: true` (cold start / resume).
+1. Map each comment + its `shout` into a `CommentFeedItem`.
+2. **Upsert-only merge** into the current buffer: listed ids replace their rows; rows missing from the response stay (SSE may have added them during the fetch).
+3. Re-sort newest-first; slice to 100.
+4. Discard the response if the signed-in user changed while it was in flight.
+5. Throttle: skip if the last successful hydrate was &lt; 60s ago unless `force: true` (sign-in). Also attempted on opening the panel, tab becoming visible, and `online`.
 
 ## SSE handlers
 
-| Event | Action |
-|-------|--------|
-| `new_comment` | If id not in buffer, prepend `CommentFeedItem` from `data.comment`; bump unseen if panel closed; cap 40 |
-| `edit_comment` | If id in buffer, replace `content` |
-| `delete_comment` | Remove id from buffer |
-| `new_shout` | Update `ShoutMeta` from `data.shout`; refresh quote strips |
-| `edit_shout` | Update `ShoutMeta.text` from `data.content` when present |
+| Event | Payload used | Action |
+|-------|--------------|--------|
+| `new_comment` | `comment`, `shout` | Ignore if `shout` is missing, `shout.isDeleted`, `shout.userId` is the viewer, or the comment author is the viewer. Otherwise, if the id is not in the buffer, prepend; bump unseen if the panel is closed; cap 100 |
+| `edit_comment` | `commentId`, `content`, `quote` | Replace `content` of that row; replace `quote` of rows whose `replyToId` is that comment |
+| `delete_comment` | `commentId` | Remove that row; rows whose `replyToId` is that comment get a deleted quote |
+| `edit_shout` | `shoutId`, `content` | Update the shout quote of that shout's rows |
+| `delete_shout`, `remove_shout` | `shoutId` | Remove all rows of that shout |
+
+## Tag blur
+
+| Shout tag | Row blurred when |
+|-----------|------------------|
+| `spoiler` | always |
+| `nsfw` | `prefs.showNsfw` is false |
+| `politics` | `prefs.showPolitics` is false |
+
+Blurred: shout quote text, reply quote text, comment text, media icons. Never blurred: avatar, nickname, time, `@mentions`. First click or Enter/Space on a blurred clickable area reveals the row and does nothing else; profile and mention links act directly. Reveal is per comment id, in memory.
 
 ## UI strings (Russian)
 
@@ -43,21 +59,34 @@ Credentials: include
 | Empty | Пока нет комментов — ждём обновления… |
 | Jump | К новым ↑ |
 | Soft-hide | Контент от этого пользователя скрыт |
-| Media label | [медиа] |
+| Media icon label | Медиа |
+| Blurred area / soft-hide hover | Нажмите, чтобы показать |
 | Shout quote hover | Перейти к воплю |
-| Comment body hover | Перейти к комментарию |
+| Comment body / reply line hover | Перейти к комментарию |
+| Profile link hover | Открыть профиль |
+| Deleted parent comment | Комментарий удалён |
+| Ignored parent author | Ответ на комментарий игнорируемого пользователя |
 | Spoiler titles | Нажмите, чтобы раскрыть спойлер / Нажмите, чтобы скрыть |
 
 ## Navigation
 
-- Shout quote → `/shout/:shoutId`
-- Comment body / comment media label → `/shout/:shoutId?comment=:commentId`
-- Author name → `/profile/:userId`
-- Mentions → `/profile/:userId` from token id
+- Shout quote (and its media icon) → `/shout/:shoutId`
+- Reply line (and its media icon) → `/shout/:shoutId?comment=:replyToId`
+- Comment body, its media icon, a URL written in it → `/shout/:shoutId?comment=:commentId`
+- Avatar, author name, `@author` in the reply line, mentions → `/profile/:userId`
+- Mobile: the overlay closes before navigating. Desktop: the sidebar stays open.
+
+## Follow newest
+
+- At the top (`scrollTop ≤ 48px`) the list follows new comments.
+- Scrolling away shows «К новым ↑».
+- The button hides and following resumes: on click; at `scrollTop ≤ 48px`; or, while scrolling up, when the topmost visible row is at most 5s older than the newest comment.
 
 ## Layout tokens
 
-- Desktop width: `340px`
+- Desktop width: `340px`; `main` gets a matching right margin (the sidebar never covers the feed)
 - Mobile breakpoint: `max-width: 767px` → full-width overlay
 - Panel top offset: sticky header `52px`
+- Scrollbar on the left (`direction: rtl` on the scroller, `ltr` on its content)
+- Row max height: `200px`; comment text clamp: 4 lines, 3 with a reply line
 - Panel z-index below Lightbox (`z-50`), above ordinary content (~`z-40`)
