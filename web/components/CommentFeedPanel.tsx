@@ -271,6 +271,11 @@ function FeedRow({
   onRevealTag: () => void;
   onNavigate: Navigate;
 }) {
+  const { isIgnored } = useIgnoredUsers();
+  const shoutAuthorIgnored = Boolean(item.shoutUserId) && isIgnored(item.shoutUserId);
+  // An ignored author's own shout and their comments under it are not shown at all.
+  if (shoutAuthorIgnored && item.userId === item.shoutUserId) return null;
+
   const commentHref = `/shout/${item.shoutId}?comment=${item.id}`;
   const shoutHref = `/shout/${item.shoutId}`;
   const renderOptions = { onMentionNavigate: onNavigate, blurred: tagHidden };
@@ -299,22 +304,24 @@ function FeedRow({
           : undefined
       }
     >
-      <NavZone
-        href={shoutHref}
-        title={tagHidden ? REVEAL_TITLE : 'Перейти к воплю'}
-        testId="comment-feed-shout-quote"
-        className="flex items-center gap-1 min-w-0 text-th-text-4 text-[0.5625rem] leading-3 font-normal mb-[7.5px] px-[0.375rem] py-[0.1875rem] rounded-[0.1875rem] bg-th-inset/40 hover:bg-th-inset/70"
-        onNavigate={onNavigate}
-      >
-        {item.shoutPreview ? (
-          <span className="truncate min-w-0 [unicode-bidi:isolate]">
-            {renderCommentFeedContent(item.shoutPreview, renderOptions)}
-          </span>
-        ) : item.shoutHasMedia ? null : (
-          <span>—</span>
-        )}
-        {item.shoutHasMedia ? <MediaIcon blurred={tagHidden} /> : null}
-      </NavZone>
+      {shoutAuthorIgnored ? null : (
+        <NavZone
+          href={shoutHref}
+          title={tagHidden ? REVEAL_TITLE : 'Перейти к воплю'}
+          testId="comment-feed-shout-quote"
+          className="flex items-center gap-1 min-w-0 text-th-text-4 text-[0.5625rem] leading-3 font-normal mb-[7.5px] px-[0.375rem] py-[0.1875rem] rounded-[0.1875rem] bg-th-inset/40 hover:bg-th-inset/70"
+          onNavigate={onNavigate}
+        >
+          {item.shoutPreview ? (
+            <span className="truncate min-w-0 [unicode-bidi:isolate]">
+              {renderCommentFeedContent(item.shoutPreview, renderOptions)}
+            </span>
+          ) : item.shoutHasMedia ? null : (
+            <span>—</span>
+          )}
+          {item.shoutHasMedia ? <MediaIcon blurred={tagHidden} /> : null}
+        </NavZone>
+      )}
 
       <div className="border-l-[1.5px] border-th-border-2 pl-3">
         {softHidden ? (
@@ -451,9 +458,6 @@ const CommentFeedPanel: React.FC = () => {
       <style>{`
         html.comment-feed-open {
           --comment-feed-width: ${COMMENT_FEED_SIDEBAR_WIDTH_PX}px;
-        }
-        html.comment-feed-open main {
-          margin-right: var(--comment-feed-width);
         }
         @media (max-width: 767px) {
           html.comment-feed-open {

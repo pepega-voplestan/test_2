@@ -2,13 +2,7 @@ import React from 'react';
 import { useCommentFeed } from '../context/CommentFeedContext';
 
 const CommentFeedToggle: React.FC = () => {
-  const { panelOpen, togglePanel, unseenWhileClosed } = useCommentFeed();
-  const badge =
-    !panelOpen && unseenWhileClosed > 0
-      ? unseenWhileClosed > 9
-        ? '9+'
-        : String(unseenWhileClosed)
-      : null;
+  const { panelOpen, togglePanel, hasUnseen } = useCommentFeed();
 
   return (
     <div className="relative inline-flex items-center justify-center leading-none align-middle">
@@ -18,7 +12,7 @@ const CommentFeedToggle: React.FC = () => {
         aria-pressed={panelOpen}
         onClick={togglePanel}
         className={`relative p-2 transition-colors ${
-          panelOpen ? 'text-th-text' : 'hover:text-th-text'
+          panelOpen || hasUnseen ? 'text-th-text' : 'hover:text-th-text'
         }`}
       >
         <svg
@@ -35,11 +29,6 @@ const CommentFeedToggle: React.FC = () => {
             d="M18 5v8a2 2 0 01-2 2h-5l-5 4v-4H4a2 2 0 01-2-2V5a2 2 0 012-2h12a2 2 0 012 2zM7 8H5v2h2V8zm2 0h2v2H9V8zm6 0h-2v2h2V8z"
           />
         </svg>
-        {badge && (
-          <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-0.5 rounded-full bg-blue-500 text-white text-[10px] font-bold leading-none flex items-center justify-center pointer-events-none">
-            {badge}
-          </span>
-        )}
       </button>
     </div>
   );

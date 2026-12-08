@@ -248,7 +248,7 @@ const ShoutPage: React.FC<ShoutPageProps> = ({ shoutId, focusCommentId }) => {
             shout={shout}
             showMedia={prefs.showMedia}
             isThreadOpen
-            forcePinnedExpanded={Boolean(focusCommentId)}
+            pinCollapsible={false}
             onCommentAdded={handleCommentAdded}
             onDelete={handleDelete}
             onCommentDeleted={handleCommentDeleted}

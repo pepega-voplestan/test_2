@@ -221,6 +221,13 @@ describe('formatCommentFeedTime', () => {
   it('returns «только что» for recent timestamps', () => {
     expect(formatCommentFeedTime(new Date().toISOString())).toBe('только что');
   });
+
+  it('keeps «только что» up to 59 seconds and switches to minutes at 60', () => {
+    const ago = (sec: number) => new Date(Date.now() - sec * 1000).toISOString();
+    expect(formatCommentFeedTime(ago(50))).toBe('только что');
+    expect(formatCommentFeedTime(ago(59))).toBe('только что');
+    expect(formatCommentFeedTime(ago(60))).toBe('1 минуту назад');
+  });
 });
 
 describe('CommentFeed — open / empty / guest', () => {
@@ -296,14 +303,26 @@ describe('CommentFeed — hydrate', () => {
 });
 
 describe('CommentFeed — live SSE', () => {
-  it('increments the badge while closed and clears it on open', async () => {
+  it('highlights the toggle while closed and clears the highlight on open', async () => {
     renderFeed(<Feed />);
-    await pushComment();
+    const toggle = () => screen.getByTitle('Показать ленту комментов');
+    expect(toggle()).not.toHaveClass('text-th-text');
 
-    expect(screen.getByText('1')).toBeInTheDocument();
-    fireEvent.click(screen.getByTitle('Показать ленту комментов'));
-    await screen.findByText('Аня');
+    await pushComment();
+    expect(toggle()).toHaveClass('text-th-text');
     expect(screen.queryByText('1')).not.toBeInTheDocument();
+
+    fireEvent.click(toggle());
+    await screen.findByText('Аня');
+    fireEvent.click(screen.getByTitle('Скрыть ленту комментов'));
+    expect(screen.getByTitle('Показать ленту комментов')).not.toHaveClass('text-th-text');
+  });
+
+  it('does not highlight for an ignored author commenting under their own shout', async () => {
+    setIgnored(['u2']);
+    renderFeed(<Feed />);
+    await pushComment({ user: { id: 'u2', name: 'Аня', avatar: '' } }, { userId: 'u2' });
+    expect(screen.getByTitle('Показать ленту комментов')).not.toHaveClass('text-th-text');
   });
 
   it('applies edit_comment and delete_comment', async () => {
@@ -324,8 +343,8 @@ describe('CommentFeed — live SSE', () => {
     await pushComment({ id: 'on-mine' }, { userId: user.id });
     await pushComment({ id: 'on-deleted' }, { isDeleted: true });
 
-    // Neither the buffer nor the unseen badge may pick them up.
-    expect(screen.queryByText('1')).not.toBeInTheDocument();
+    // Neither the buffer nor the unseen highlight may pick them up.
+    expect(screen.getByTitle('Показать ленту комментов')).not.toHaveClass('text-th-text');
     fireEvent.click(screen.getByTitle('Показать ленту комментов'));
     expect(await screen.findByText('Пока нет комментов — ждём обновления…')).toBeInTheDocument();
   });
@@ -406,6 +425,30 @@ describe('CommentFeed — soft-hide', () => {
       screen.getByText('Ответ на комментарий игнорируемого пользователя'),
     ).toBeInTheDocument();
     expect(screen.queryByText('скрыто')).not.toBeInTheDocument();
+  });
+
+  it('hides the shout quote when the shout author is ignored', async () => {
+    setIgnored(['shout-author']);
+    await renderOpenFeed();
+    await pushComment({ content: 'чужой коммент' });
+
+    expect(screen.getByText('чужой коммент')).toBeInTheDocument();
+    expect(screen.queryByTestId('comment-feed-shout-quote')).not.toBeInTheDocument();
+    expect(screen.queryByText('Текст вопля')).not.toBeInTheDocument();
+  });
+
+  it("renders nothing for an ignored author's comment under their own shout, and restores it on un-ignore", async () => {
+    setIgnored(['u2']);
+    const view = await renderOpenFeed();
+    await pushComment({ content: 'сам себе' }, { userId: 'u2' });
+
+    expect(screen.queryByTestId('comment-feed-row')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('comment-feed-ignore-overlay')).not.toBeInTheDocument();
+
+    setIgnored([]);
+    view.rerender(feedTree(<Feed />));
+    expect(await screen.findByText('сам себе')).toBeInTheDocument();
+    expect(screen.getByTestId('comment-feed-shout-quote')).toBeInTheDocument();
   });
 });
 

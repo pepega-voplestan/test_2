@@ -19,7 +19,7 @@ Sign in with a real session (SSE and hydrate require auth cookies).
 3. **Own content** — Your own comment, and someone's comment on your shout, never appear — neither after a reload nor live.
 4. **Live** — Post a comment from another browser/session; row appears at top without reload.
 5. **Edits/deletes** — From the other session: edit and delete a comment, edit and delete a shout, edit and delete a comment that another row replies to; the sidebar follows each change.
-6. **Badge** — Close panel, wait for a new comment, see badge; open panel → badge clears.
+6. **Highlight** — Close panel, wait for a new comment, see the toggle icon turn white; open panel → highlight clears.
 7. **Media** — A comment/shout with image/GIF/video/YouTube shows a media icon after its text, or only the icon when it has no text (no thumbnail).
 8. **Tags** — A comment on a Спойлер / Политика / NSFW shout is blurred except avatar, nick and mentions; first click reveals, second navigates. Enable «Показывать NSFW контент» / «Показывать политический контент» in the profile → matching rows are no longer blurred.
 9. **Ignore** — Ignore an author; their sidebar rows show soft-hide overlay; click to reveal.

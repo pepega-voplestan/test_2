@@ -30,8 +30,8 @@ interface ShoutCardProps {
   onCommentEdited?: (shoutId: string, commentId: string, newContent: string) => void;
   isThreadOpen?: boolean;
   onThreadToggle?: (shoutId: string) => void;
-  /** Expand a collapsed pin so jump-to-comment can find `#comment-…` (feature 012). */
-  forcePinnedExpanded?: boolean;
+  /** False on the standalone shout page: a pinned shout is always expanded there and has no collapse control. */
+  pinCollapsible?: boolean;
 }
 
 const SHOUT_MAX_LENGTH = 1000;
@@ -1082,7 +1082,7 @@ const ShoutCard: React.FC<ShoutCardProps> = ({
   shout, showMedia = true, onCommentAdded, onDelete, onCommentDeleted,
   onShoutEdited, onCommentEdited,
   isThreadOpen, onThreadToggle,
-  forcePinnedExpanded = false,
+  pinCollapsible = true,
 }) => {
   const { user, openModal } = useAuth();
   const { prefs } = useContentPreferences();
@@ -1173,24 +1173,18 @@ const ShoutCard: React.FC<ShoutCardProps> = ({
   const [ignoreRevealed, setIgnoreRevealed] = useState(false);
 
   const pinnedCollapseKey = shout.isPinned ? `pinnedCollapsed:${shout.id}` : null;
-  const [isPinnedCollapsed, setIsPinnedCollapsed] = useState(() =>
+  const [storedPinnedCollapsed, setStoredPinnedCollapsed] = useState(() =>
     pinnedCollapseKey ? localStorage.getItem(pinnedCollapseKey) === '1' : false
   );
+  // Where the pin can't be collapsed it is shown expanded, but the stored preference stays untouched.
+  const isPinnedCollapsed = pinCollapsible && storedPinnedCollapsed;
   const togglePinnedCollapsed = () => {
-    if (!pinnedCollapseKey) return;
-    const next = !isPinnedCollapsed;
-    setIsPinnedCollapsed(next);
+    if (!pinnedCollapseKey || !pinCollapsible) return;
+    const next = !storedPinnedCollapsed;
+    setStoredPinnedCollapsed(next);
     if (next) localStorage.setItem(pinnedCollapseKey, '1');
     else localStorage.removeItem(pinnedCollapseKey);
   };
-
-  // Jump-to-comment from the live comments feed: expand inside this component
-  // (never poke localStorage from the feed module — Constitution I / feature 012).
-  useEffect(() => {
-    if (!forcePinnedExpanded || !pinnedCollapseKey || !isPinnedCollapsed) return;
-    setIsPinnedCollapsed(false);
-    localStorage.removeItem(pinnedCollapseKey);
-  }, [forcePinnedExpanded, pinnedCollapseKey, isPinnedCollapsed]);
 
   const isDeleted = !!shout.isDeleted;
   const isShoutAuthorIgnored = !isDeleted && !!shout.user && isIgnored(shout.user.id);
@@ -1553,12 +1547,14 @@ const ShoutCard: React.FC<ShoutCardProps> = ({
     <div className="flex flex-col relative">
       {shout.isPinned && !isDeleted && !isOwner && !isPinnedCollapsed && (
         <div className="absolute top-0 right-0 flex items-center gap-1">
+          {pinCollapsible && (
           <span className="cursor-pointer text-th-text-4 hover:text-th-text transition-colors" onClick={togglePinnedCollapsed} title="Свернуть вопль">
             <svg xmlns="http://www.w3.org/2000/svg" className="w-[18px] h-[18px]" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M3.707 2.293a1 1 0 00-1.414 1.414l14 14a1 1 0 001.414-1.414l-1.473-1.473A10.014 10.014 0 0019.542 10C18.268 5.943 14.478 3 10 3a9.958 9.958 0 00-4.512 1.074l-1.78-1.781zm4.261 4.26l1.514 1.515a2.003 2.003 0 012.45 2.45l1.514 1.514a4 4 0 00-5.478-5.478z" clipRule="evenodd" />
               <path d="M12.454 16.697L9.75 13.992a4 4 0 01-3.742-3.741L2.335 6.578A9.98 9.98 0 00.458 10c1.274 4.057 5.065 7 9.542 7 .847 0 1.669-.105 2.454-.303z" />
             </svg>
           </span>
+          )}
           <svg xmlns="http://www.w3.org/2000/svg" className="w-[18px] h-[18px] text-[#e6a700] rotate-45" viewBox="0 0 24 24" fill="currentColor">
             <path d="M16 2c.55 0 1 .45 1 1v3.17l1.71 1.71c.18.18.29.43.29.71v3.41c0 .55-.45 1-1 1h-4v5l-1 2-1-2v-5H7c-.55 0-1-.45-1-1V8.59c0-.27.11-.52.29-.71L8 6.17V3c0-.55.45-1 1-1h7z" />
           </svg>
@@ -1667,12 +1663,14 @@ const ShoutCard: React.FC<ShoutCardProps> = ({
                             <svg xmlns="http://www.w3.org/2000/svg" className="w-[18px] h-[18px] text-[#e6a700] rotate-45" viewBox="0 0 24 24" fill="currentColor">
                               <path d="M16 2c.55 0 1 .45 1 1v3.17l1.71 1.71c.18.18.29.43.29.71v3.41c0 .55-.45 1-1 1h-4v5l-1 2-1-2v-5H7c-.55 0-1-.45-1-1V8.59c0-.27.11-.52.29-.71L8 6.17V3c0-.55.45-1 1-1h7z" />
                             </svg>
+                            {pinCollapsible && (
                             <span className="cursor-pointer text-th-text-4 hover:text-th-text transition-colors" onClick={togglePinnedCollapsed} title="Свернуть вопль">
                               <svg xmlns="http://www.w3.org/2000/svg" className="w-[18px] h-[18px]" viewBox="0 0 20 20" fill="currentColor">
                                 <path fillRule="evenodd" d="M3.707 2.293a1 1 0 00-1.414 1.414l14 14a1 1 0 001.414-1.414l-1.473-1.473A10.014 10.014 0 0019.542 10C18.268 5.943 14.478 3 10 3a9.958 9.958 0 00-4.512 1.074l-1.78-1.781zm4.261 4.26l1.514 1.515a2.003 2.003 0 012.45 2.45l1.514 1.514a4 4 0 00-5.478-5.478z" clipRule="evenodd" />
                                 <path d="M12.454 16.697L9.75 13.992a4 4 0 01-3.742-3.741L2.335 6.578A9.98 9.98 0 00.458 10c1.274 4.057 5.065 7 9.542 7 .847 0 1.669-.105 2.454-.303z" />
                               </svg>
                             </span>
+                            )}
                           </>
                         )}
                         {canEdit && !editMode && (

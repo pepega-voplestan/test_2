@@ -58,6 +58,7 @@ function writePersistedPanelOpen(open: boolean): void {
 export type CommentFeedItem = {
   id: string;
   shoutId: string;
+  shoutUserId: string;
   userId: string;
   name: string;
   avatar: string;
@@ -76,7 +77,7 @@ type CommentFeedContextType = {
   setPanelOpen: (open: boolean) => void;
   togglePanel: () => void;
   items: CommentFeedItem[];
-  unseenWhileClosed: number;
+  hasUnseen: boolean;
   stickToTop: boolean;
   setStickToTop: (v: boolean) => void;
   revealedIgnoredIds: Set<string>;
@@ -107,6 +108,7 @@ function itemFromComment(comment: Comment, shout: ShoutSummary): CommentFeedItem
   return {
     id,
     shoutId,
+    shoutUserId: String(shout.userId || ''),
     userId: String(comment.user?.id || ''),
     name: String(comment.user?.name || '…'),
     avatar: String(comment.user?.avatar || ''),
@@ -133,7 +135,7 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
   const [panelWanted, setPanelWanted] = useState(() => readPersistedPanelOpen());
   const panelOpen = panelWanted && Boolean(user);
   const [items, setItems] = useState<CommentFeedItem[]>([]);
-  const [unseenWhileClosed, setUnseenWhileClosed] = useState(0);
+  const [hasUnseen, setHasUnseen] = useState(false);
   const [stickToTop, setStickToTop] = useState(true);
   const [revealedIgnoredIds, setRevealedIgnoredIds] = useState<Set<string>>(() => new Set());
 
@@ -146,12 +148,14 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
   const userIdRef = useRef<string | null>(null);
   userIdRef.current = user?.id ?? null;
   const prevIgnoredRef = useRef<string[]>([]);
+  const isIgnoredRef = useRef(isIgnored);
+  isIgnoredRef.current = isIgnored;
 
   const setPanelOpen = useCallback((open: boolean) => {
     setPanelWanted(open);
     writePersistedPanelOpen(open);
     if (open) {
-      setUnseenWhileClosed(0);
+      setHasUnseen(false);
       setStickToTop(true);
     }
   }, []);
@@ -255,7 +259,7 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
     if (authLoading) return;
     if (!user) {
       setItems([]);
-      setUnseenWhileClosed(0);
+      setHasUnseen(false);
       lastHydrateAtRef.current = 0;
       // The desktop sidebar comes back with the next sign-in; the mobile overlay must not.
       if (isCommentFeedMobileLayout()) setPanelWanted(false);
@@ -281,7 +285,10 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
     if (!item || itemsRef.current.some((x) => x.id === item.id)) return;
 
     setItems((prev) => newestFirst([item, ...prev]));
-    if (!panelOpenRef.current) setUnseenWhileClosed((n) => n + 1);
+    // The panel never renders these rows, so they must not light the toggle either.
+    const hiddenInOwnShout =
+      item.userId !== '' && item.userId === item.shoutUserId && isIgnoredRef.current(item.userId);
+    if (!panelOpenRef.current && !hiddenInOwnShout) setHasUnseen(true);
   }, []);
 
   const onEditComment = useCallback((data: Record<string, unknown>) => {
@@ -357,7 +364,7 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
       setPanelOpen,
       togglePanel,
       items,
-      unseenWhileClosed,
+      hasUnseen,
       stickToTop,
       setStickToTop,
       revealedIgnoredIds,
@@ -370,7 +377,7 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
       setPanelOpen,
       togglePanel,
       items,
-      unseenWhileClosed,
+      hasUnseen,
       stickToTop,
       revealedIgnoredIds,
       revealIgnored,

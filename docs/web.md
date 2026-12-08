@@ -9,10 +9,10 @@ web/
 │   ├── AuthModal.tsx           # Login/register/password-reset modal (multi-step, email verification)
 │   ├── ShoutFeed.tsx           # Feed: new/popular/announcements tabs, SSE updates; popular has dual sort
 │   ├── ShoutInput.tsx          # Composer: gallery (up to 5 images via PendingMediaStrip), emoji/GIF, polls, drag-drop, Ctrl+Enter; spoiler/nsfw require media
-│   ├── ShoutCard.tsx           # Shout display: comments, likes, delete, inline edit (60s window with countdown); inline embeds; collapsible pinned shout (eye icon, localStorage); forcePinnedExpanded for jump-to-comment; reply composer mirrors ShoutInput's media handling via useMediaAttachments
-│   ├── ShoutPage.tsx           # Single shout detail view (#/shout/:id); passes forcePinnedExpanded when ?comment= is set
+│   ├── ShoutCard.tsx           # Shout display: comments, likes, delete, inline edit (60s window with countdown); inline embeds; collapsible pinned shout (eye icon, localStorage); `pinCollapsible={false}` on the shout page (pin always expanded, no collapse control); reply composer mirrors ShoutInput's media handling via useMediaAttachments
+│   ├── ShoutPage.tsx           # Single shout detail view (#/shout/:id); always passes pinCollapsible={false}
 │   ├── MentionInput.tsx        # contenteditable composer with @mention autocomplete; ref handle: clear/focus/scrollIntoView/insertText/insertMention/wrapSpoiler/populate
-│   ├── CommentFeedToggle.tsx   # Header icon (before bell) + unseen badge for the live comments sidebar (feature 012)
+│   ├── CommentFeedToggle.tsx   # Header icon (before bell) + unseen highlight (icon turns white, no counter) for the live comments sidebar (feature 012)
 │   ├── CommentFeedPanel.tsx    # Right sidebar / mobile overlay: compact comment rows, media icon, shout-tag blur, soft-hide, jump-to-comment, left-side scrollbar
 │   ├── NotificationDropdown.tsx # Bell + unread badge + hover-to-read list + infinite scroll
 │   ├── SearchDropdown.tsx      # Search pill in header: user/shout search via pg_trgm, backdrop close, scroll lock; hidden for guests
@@ -61,7 +61,7 @@ web/
 - Functional components, TypeScript strict; source directly under `web/` (no `src/` subdirectory)
 - Context hooks: `useAuth()`, `useTheme()`, `useSSEContext()` / `useSSE(listeners)`, `useNotifications()`, `useContentPreferences()`, `useIgnoredUsers()`, `useCommentFeed()`
 - `useIgnoredUsers()` provides: `ignoredUserIds`, `isIgnored()`, `addIgnoredUser()`, `removeIgnoredUser()`
-- `useCommentFeed()` provides: `panelOpen`, `setPanelOpen`/`togglePanel`, `items`, `unseenWhileClosed`, soft-hide helpers, `hydrateFromFeed`
+- `useCommentFeed()` provides: `panelOpen`, `setPanelOpen`/`togglePanel`, `items`, `hasUnseen`, soft-hide helpers, `hydrateFromFeed`
 - Auth flow: 2-step registration (send code → verify); password reset (send code → verify → new password)
 - Hash routing via `useRoute.ts`: `#/` (feed), `#/profile/:id`, `#/shout/:id`
 - Tailwind via CDN; theme tokens `th-*` classes backed by CSS vars `--th-*`; dark mode via `.dark` on `<html>`
@@ -83,8 +83,8 @@ web/
 - **Social links**: 14 platforms (steam, playstation, xbox, battlenet, epicgames, retroachievements, exophase, backloggd, youtube, myshows, telegram, x, discord, boosty), one per platform per user. Plain-text socials (Battle.net, Epic Games, Discord, Telegram) are stored as raw values; any social whose stored value isn't an `http(s)` URL renders as a copy-to-clipboard badge rather than a link.
 - Lightbox: drag-to-dismiss (vertical swipe + velocity), Escape, click-outside, scroll lock. Pointer events (unified mouse/touch). Pinch-to-zoom, scroll-to-zoom, pan when zoomed, double-tap/click to toggle zoom.
 - **`NotificationDropdown.tsx`**: bell icon + unread badge in Header; notifications as `<a>` elements (right-click open in new tab); actor avatar, text, snippet, relative timestamp; "mark all read" button; infinite scroll via `IntersectionObserver`.
-- **Collapsible pinned shout**: eye icon in ShoutCard owner header toggles collapse. State persisted in `localStorage` at `pinnedCollapsed:${shoutId}`; stale keys pruned on feed reset (when current pinned id changes); `unpin_shout` SSE clears the key immediately. `forcePinnedExpanded` (from ShoutPage when `?comment=` is present) expands inside ShoutCard — do not poke that localStorage key from other modules.
-- **Live comments feed (feature 012)**: auth-only header toggle before the bell opens a right sidebar (desktop 340px, shifts `main`; mobile ≤767px full overlay under the header; scrollbar on the left via `direction: rtl` on the scroller). Spec: `specs/012-comments-feed/`.
+- **Collapsible pinned shout**: eye icon in ShoutCard owner header toggles collapse. State persisted in `localStorage` at `pinnedCollapsed:${shoutId}`; stale keys pruned on feed reset (when current pinned id changes); `unpin_shout` SSE clears the key immediately. `pinCollapsible={false}` (ShoutPage) renders the pin expanded without the collapse control and never writes the key — the stored preference only changes via an explicit click in the feed.
+- **Live comments feed (feature 012)**: auth-only header toggle before the bell opens a right sidebar (desktop 340px, overlays the right edge without shifting `main`; mobile ≤767px full overlay under the header; scrollbar on the left via `direction: rtl` on the scroller). Spec: `specs/012-comments-feed/`.
   - **Data**: buffer of the newest 100 comments, no pagination. Hydrates from `GET /api/v1/comments?limit=100&excludeMine=true&excludeMyShouts=true` (upsert-only merge; throttled to once per 60s, also on tab resume / `online`) and stays live via SSE. The viewer's own comments and comments on the viewer's shouts never enter the buffer (they already arrive as notifications): the server filters the listing, the client filters `new_comment` using the `shout` summary in the event (an event without it is ignored).
   - **SSE**: `new_comment` prepends; `edit_comment` updates the row and the reply line of rows quoting it (`quote` in the event); `delete_comment` removes the row and turns reply lines quoting it into «Комментарий удалён»; `edit_shout` updates the shout quote; `delete_shout` / `remove_shout` drop every row of that shout.
   - **Row** (max 200px tall): one-line shout quote → optional reply line (reply icon, `@author:` profile link, quoted text) → author line (avatar ≈ nick height, nick, time) → body clamped to 4 lines (3 when the reply line is present). Attachments are shown only as a media icon at the end of the quote/body, or alone when there is no text (Constitution III — never a thumbnail). URLs stay plain text. Inline `||spoilers||` behave as in the main feed.

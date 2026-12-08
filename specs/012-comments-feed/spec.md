@@ -31,19 +31,19 @@ A logged-in user clicks the comments icon in the header (immediately before the 
 
 ### User Story 2 - Receive live comment updates (Priority: P1)
 
-While the user is signed in, new comments appear at the top of the feed in real time; edits update the matching row; deletes remove it. If the panel is closed, an unread badge counts new comments (capped display «9+»). Opening the panel clears the badge.
+While the user is signed in, new comments appear at the top of the feed in real time; edits update the matching row; deletes remove it. If the panel is closed, the toggle icon is highlighted (the same white as on hover) while there are unseen comments. Opening the panel clears the highlight.
 
 **Why this priority**: Live updates are the core value over a static list; without SSE the port is incomplete.
 
-**Independent Test**: With the panel open, create/edit/delete a comment from another session (or simulated SSE) and verify the sidebar reflects each change; with the panel closed, verify the badge increments and clears on open.
+**Independent Test**: With the panel open, create/edit/delete a comment from another session (or simulated SSE) and verify the sidebar reflects each change; with the panel closed, verify the toggle is highlighted and clears on open.
 
 **Acceptance Scenarios**:
 
 1. **Given** the panel is open and stick-to-top is active, **When** a `new_comment` event arrives, **Then** a new row is prepended and the list stays scrolled to the newest items.
 2. **Given** a comment is already in the buffer, **When** an `edit_comment` event arrives with new content, **Then** that row's body updates in place.
 3. **Given** a comment is in the buffer, **When** a `delete_comment` event arrives, **Then** that row is removed; if the buffer becomes empty, the empty placeholder is shown.
-4. **Given** the panel is closed, **When** new comments arrive, **Then** the badge shows the unseen count (or «9+» above 9); **When** the user opens the panel, **Then** the badge clears.
-5. **Given** a `new_comment` event for the viewer's own comment, for a comment on the viewer's shout, or for a comment on a soft-deleted shout, **When** it arrives, **Then** it is ignored (no row, no badge).
+4. **Given** the panel is closed, **When** new comments arrive, **Then** the toggle icon is highlighted (no counter); **When** the user opens the panel, **Then** the highlight clears.
+5. **Given** a `new_comment` event for the viewer's own comment, for a comment on the viewer's shout, or for a comment on a soft-deleted shout, **When** it arrives, **Then** it is ignored (no row, no highlight).
 6. **Given** comments of a shout are in the buffer, **When** `delete_shout` / `remove_shout` arrives for it, **Then** all of its rows are removed; **When** `edit_shout` arrives, **Then** their shout quote updates.
 7. **Given** a row replies to another comment, **When** that comment is edited, **Then** the reply line shows the new text; **When** it is deleted, **Then** the reply line shows «Комментарий удалён».
 
@@ -62,22 +62,24 @@ Comments from users on the site's ignore list appear as a soft-hide overlay («�
 1. **Given** an author is ignored and the comment is not yet revealed, **When** the row renders, **Then** only the shout quote and the soft-hide overlay are shown (no body/media label).
 2. **Given** the overlay is visible, **When** the user clicks it, **Then** the full comment row is shown for that comment id until ignore state changes.
 3. **Given** a user is newly added to ignore, **When** their comments are in the buffer, **Then** those rows return to the overlay (previous reveals cleared for that user).
+4. **Given** the shout's author is ignored, **When** a row under it renders, **Then** the shout quote is not rendered.
+5. **Given** an ignored user commented under their own shout, **When** the list renders, **Then** that row is not rendered at all (no overlay, no highlight); un-ignoring restores it.
 
 ---
 
 ### User Story 4 - Jump from a feed row to the comment (Priority: P2)
 
-Clicking a comment body (or its media icon, or a link written in it — links are plain text) navigates to `/shout/:shoutId?comment=:commentId`. Clicking the shout quote navigates to `/shout/:shoutId`; clicking the reply line navigates to the parent comment (`/shout/:shoutId?comment=:replyToId`). Clicking an avatar, a nickname or an `@mention` (including the one in the reply line) opens that user's profile. If the target shout is the pinned shout and collapsed, it expands so the comment node can be scrolled into view. On mobile overlay layout, navigating closes the panel; on desktop it stays open.
+Clicking a comment body (or its media icon, or a link written in it — links are plain text) navigates to `/shout/:shoutId?comment=:commentId`. Clicking the shout quote navigates to `/shout/:shoutId`; clicking the reply line navigates to the parent comment (`/shout/:shoutId?comment=:replyToId`). Clicking an avatar, a nickname or an `@mention` (including the one in the reply line) opens that user's profile. On the standalone shout page a pinned shout is always expanded and has no collapse control, and the stored collapse preference is left untouched. On mobile overlay layout, navigating closes the panel; on desktop it stays open.
 
 **Why this priority**: Discovery without navigation is incomplete; pin expand is required for jump reliability.
 
-**Independent Test**: Click a row → land on shout page focused on the comment; with a collapsed pin, verify expand + scroll; on a narrow viewport, verify the overlay closes after navigate.
+**Independent Test**: Click a row → land on shout page focused on the comment; with a pinned shout, verify it is expanded with no collapse control; on a narrow viewport, verify the overlay closes after navigate.
 
 **Acceptance Scenarios**:
 
 1. **Given** a visible comment row, **When** the user clicks the comment text (not a spoiler/mention/url), **Then** they navigate to `/shout/:id?comment=:commentId`.
 2. **Given** a visible shout quote, **When** the user clicks it, **Then** they navigate to `/shout/:id`.
-3. **Given** the target shout is pinned and collapsed, **When** the user jumps to a comment on it, **Then** the pin expands and the comment element is scrolled into view.
+3. **Given** the target shout is pinned, **When** the user jumps to a comment on it, **Then** the shout page shows it expanded (no collapse control, stored preference unchanged) and the comment element is scrolled into view.
 4. **Given** a mobile viewport (≤767px) with the overlay open, **When** the user navigates from a row, **Then** the overlay closes.
 
 ---
@@ -93,7 +95,7 @@ On viewports ≤767px the open panel covers the full width as an overlay (main c
 **Acceptance Scenarios**:
 
 1. **Given** a viewport ≤767px, **When** the panel opens, **Then** it spans the full width below the sticky header and the main feed is not interactable behind it.
-2. **Given** a viewport >767px, **When** the panel opens, **Then** main content shifts left by the sidebar width (~340px) and the sticky header stays full width.
+2. **Given** a viewport >767px, **When** the panel opens, **Then** it overlays the right edge (~340px) below the sticky header, and the main column does not move.
 
 ---
 
@@ -146,11 +148,11 @@ A shout can carry a tag: Спойлер, Политика or NSFW. In the feed, 
 - **FR-020**: The panel's scrollbar MUST be on its left side, on desktop and mobile.
 - **FR-021**: «К новым ↑» MUST appear when the user scrolls away from the newest comment and MUST disappear, resuming auto-follow, on click or when the user scrolls back to the newest comment (±5 seconds by comment time).
 - **FR-007**: Comment bodies MUST render `@[username:userId]` mentions, URLs, and `||spoiler||` tokens consistently with the site.
-- **FR-008**: Ignored authors MUST soft-hide like CommentCard; hard-ignore from the Chrome extension MUST NOT be implemented.
-- **FR-009**: Unseen comments while the panel is closed MUST update a badge (display cap «9+»); opening clears unseen.
-- **FR-010**: Desktop open state MUST shift main content by the sidebar width; mobile (≤767px) MUST use a full-width overlay.
+- **FR-008**: Ignored authors MUST soft-hide like CommentCard; hard-ignore from the Chrome extension MUST NOT be implemented. The shout quote MUST NOT render when the shout's author is ignored, and a row where the ignored author comments under their own shout MUST NOT render at all.
+- **FR-009**: Unseen comments while the panel is closed MUST highlight the toggle icon (no counter), and only if the panel was collapsed; opening clears unseen.
+- **FR-010**: Desktop open state MUST overlay the sidebar without shifting main content; mobile (≤767px) MUST use a full-width overlay.
 - **FR-011**: Navigation from a row MUST use the existing SPA router; mobile overlay MUST close on navigate.
-- **FR-012**: Jumping to a comment on a collapsed pinned shout MUST expand that pin via ShoutCard React state/props (not by poking `localStorage` from the feed module).
+- **FR-012**: On the standalone shout page a pinned shout MUST be always expanded with no collapse control, via a ShoutCard prop, and MUST NOT modify the stored collapse preference.
 - **FR-013**: Comment buffer and reveals (soft-hide, tag blur) MUST be in-memory only. The desktop open/closed state MUST persist in `localStorage` (UI preference, not auth) across refresh and across sign-out/sign-in; the panel is shown only to a signed-in user. Mobile overlay MUST start closed after refresh and MUST close the panel when navigating away from a feed row (including @mentions). Desktop navigation from the feed MUST keep the panel open.
 - **FR-014**: All new user-visible strings MUST be Russian with correct declensions.
 
