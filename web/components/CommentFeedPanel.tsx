@@ -409,18 +409,21 @@ function topVisibleRowIsNearNewest(list: HTMLElement, items: CommentFeedItem[]):
 const CommentFeedPanel: React.FC = () => {
   const {
     panelOpen,
-    setPanelOpen,
     items,
     stickToTop,
     setStickToTop,
     isSoftHidden,
     revealIgnored,
+    rememberReturnPoint,
+    restorePoint,
+    clearRestorePoint,
   } = useCommentFeed();
   const { prefs } = useContentPreferences();
 
   const [revealedTagIds, setRevealedTagIds] = useState<Set<string>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const lastScrollTopRef = useRef(0);
+  const tappedRowRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!panelOpen || !stickToTop) return;
@@ -428,9 +431,32 @@ const CommentFeedPanel: React.FC = () => {
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [panelOpen, stickToTop, items]);
 
-  // Close overlay only on mobile — desktop keeps the sidebar while navigating.
+  // Measured against offsetTop rather than the viewport, so the feed's zoom cancels out.
+  // A passive effect, so it runs after the provider has applied the overlay layout.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!panelOpen || !restorePoint || !list) return;
+    const anchor = restorePoint.anchorId
+      ? list.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(restorePoint.anchorId)}"]`)
+      : null;
+    list.scrollTop = anchor ? anchor.offsetTop + restorePoint.anchorDelta : restorePoint.scrollTop;
+    lastScrollTopRef.current = list.scrollTop;
+    clearRestorePoint();
+  }, [panelOpen, restorePoint, clearRestorePoint]);
+
+  // On mobile the overlay closes on navigation (see the provider); remember the spot first so
+  // the shout page can offer the way back. The desktop sidebar stays open and needs neither.
   const onNavigate = (href: string) => {
-    if (isCommentFeedMobileLayout() && panelOpen) setPanelOpen(false);
+    const list = listRef.current;
+    if (isCommentFeedMobileLayout() && panelOpen && list) {
+      const row = tappedRowRef.current;
+      rememberReturnPoint({
+        path: new URL(href, window.location.origin).pathname,
+        anchorId: row?.dataset.commentId ?? null,
+        anchorDelta: row ? list.scrollTop - row.offsetTop : 0,
+        scrollTop: list.scrollTop,
+      });
+    }
     navigateTo(href);
   };
 
@@ -512,6 +538,9 @@ const CommentFeedPanel: React.FC = () => {
             data-testid="comment-feed-list"
             className="flex-1 overflow-y-auto overscroll-contain min-h-0 [direction:rtl]"
             onScroll={onListScroll}
+            onClickCapture={(e) => {
+              tappedRowRef.current = (e.target as HTMLElement).closest<HTMLElement>('[data-comment-id]');
+            }}
           >
             <div className="p-2 [direction:ltr]">
               {items.length === 0 ? (

@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -79,6 +80,17 @@ export type CommentFeedItem = {
   quote: CommentQuote | null;
 };
 
+/**
+ * Where the mobile overlay was when the reader left it for a shout: the row they tapped and its
+ * offset from the list's scroll position, so the spot survives rows arriving above it meanwhile.
+ */
+export type CommentFeedReturnPoint = {
+  path: string;
+  anchorId: string | null;
+  anchorDelta: number;
+  scrollTop: number;
+};
+
 type CommentFeedContextType = {
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
@@ -91,6 +103,11 @@ type CommentFeedContextType = {
   revealIgnored: (commentId: string) => void;
   isSoftHidden: (item: CommentFeedItem) => boolean;
   hydrateFromFeed: (opts?: { force?: boolean }) => Promise<void>;
+  returnPoint: CommentFeedReturnPoint | null;
+  rememberReturnPoint: (point: CommentFeedReturnPoint) => void;
+  returnToFeed: () => void;
+  restorePoint: CommentFeedReturnPoint | null;
+  clearRestorePoint: () => void;
 };
 
 const CommentFeedContext = createContext<CommentFeedContextType | undefined>(undefined);
@@ -145,6 +162,8 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
   const [hasUnseen, setHasUnseen] = useState(false);
   const [stickToTop, setStickToTop] = useState(true);
   const [revealedIgnoredIds, setRevealedIgnoredIds] = useState<Set<string>>(() => new Set());
+  const [returnPoint, setReturnPoint] = useState<CommentFeedReturnPoint | null>(null);
+  const [restorePoint, setRestorePoint] = useState<CommentFeedReturnPoint | null>(null);
 
   const lastHydrateAtRef = useRef(0);
   const hydrateInflightRef = useRef<Promise<void> | null>(null);
@@ -152,6 +171,8 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
   itemsRef.current = items;
   const panelOpenRef = useRef(panelOpen);
   panelOpenRef.current = panelOpen;
+  const returnPointRef = useRef(returnPoint);
+  returnPointRef.current = returnPoint;
   const userIdRef = useRef<string | null>(null);
   userIdRef.current = user?.id ?? null;
   const prevIgnoredRef = useRef<string[]>([]);
@@ -164,14 +185,36 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
     if (open) {
       setHasUnseen(false);
       setStickToTop(true);
+      setReturnPoint(null);
     }
+  }, []);
+
+  const returnToFeed = useCallback(() => {
+    setRestorePoint(returnPointRef.current);
+    setReturnPoint(null);
+    setPanelWanted(true);
+    setHasUnseen(false);
+    setStickToTop(false);
+  }, []);
+
+  const clearRestorePoint = useCallback(() => setRestorePoint(null), []);
+
+  // The mobile overlay covers the page, so any navigation — header logo, profile, a notification,
+  // the browser's back button — must uncover it; otherwise the new page stays hidden underneath.
+  useEffect(() => {
+    const closeOverlay = () => {
+      if (panelOpenRef.current && isCommentFeedMobileLayout()) setPanelWanted(false);
+    };
+    window.addEventListener('popstate', closeOverlay);
+    return () => window.removeEventListener('popstate', closeOverlay);
   }, []);
 
   const togglePanel = useCallback(() => {
     setPanelOpen(!panelOpenRef.current);
   }, [setPanelOpen]);
 
-  useEffect(() => {
+  // Layout effect: the panel measures rows in its own effects, which must see the overlay layout.
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('comment-feed-open', panelOpen);
     return () => {
       document.documentElement.classList.remove('comment-feed-open');
@@ -378,6 +421,11 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
       revealIgnored,
       isSoftHidden,
       hydrateFromFeed,
+      returnPoint,
+      rememberReturnPoint: setReturnPoint,
+      returnToFeed,
+      restorePoint,
+      clearRestorePoint,
     }),
     [
       panelOpen,
@@ -390,6 +438,10 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
       revealIgnored,
       isSoftHidden,
       hydrateFromFeed,
+      returnPoint,
+      returnToFeed,
+      restorePoint,
+      clearRestorePoint,
     ],
   );
 
@@ -408,6 +460,12 @@ export function useCommentFeed(): CommentFeedContextType {
  * True while the full-screen mobile overlay covers the page. Lets page-level code (the main
  * feed's scroll bookkeeping) stay out of the feed's way without requiring the provider.
  */
+/** The way back into the mobile overlay from the shout at `path`, if the reader came from it. */
+export function useCommentFeedReturn(path: string): (() => void) | null {
+  const ctx = useContext(CommentFeedContext);
+  return ctx?.returnPoint?.path === path ? ctx.returnToFeed : null;
+}
+
 export function useCommentFeedOverlayOpen(): boolean {
   const ctx = useContext(CommentFeedContext);
   return Boolean(ctx?.panelOpen) && isCommentFeedMobileLayout();

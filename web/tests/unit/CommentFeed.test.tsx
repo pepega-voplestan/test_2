@@ -5,6 +5,7 @@ import {
   COMMENT_FEED_PANEL_OPEN_KEY,
   CommentFeedProvider,
   useCommentFeed,
+  useCommentFeedReturn,
 } from '../../context/CommentFeedContext';
 import CommentFeedToggle from '../../components/CommentFeedToggle';
 import CommentFeedPanel from '../../components/CommentFeedPanel';
@@ -189,11 +190,17 @@ async function renderOpenFeed() {
 
 const isBlurred = (el: HTMLElement) => el.closest('.blur-sm') !== null;
 
+/** What the real navigateTo does after its pushState: announce the route change. */
+function firePopState() {
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
 beforeEach(() => {
   setAuth({ user });
   setIgnored([]);
   setPrefs();
   stubHydrate([]);
+  mockNavigateTo.mockImplementation(firePopState);
 });
 
 describe('commentFeedPreview helpers', () => {
@@ -831,5 +838,105 @@ describe('CommentFeed — follow newest / jump button', () => {
     await pushComment({ id: 'incoming', timestamp: at(-1) });
     expect(screen.getByTestId('comment-feed-list').scrollTop).toBe(300);
     expect(jumpButton()).toBeInTheDocument();
+  });
+});
+
+describe('CommentFeed — mobile overlay and navigation', () => {
+  it('closes the overlay when the page navigates elsewhere (header, notification, back)', async () => {
+    stubMatchMedia(true);
+    await renderOpenFeed();
+
+    act(() => firePopState());
+    expect(screen.queryByLabelText('Лента комментов')).not.toBeInTheDocument();
+  });
+
+  it('keeps the desktop sidebar open across navigation', async () => {
+    await renderOpenFeed();
+
+    act(() => firePopState());
+    expect(screen.getByLabelText('Лента комментов')).toBeInTheDocument();
+  });
+});
+
+describe('CommentFeed — back to the comment feed from a shout', () => {
+  const SHOUT_PATH = `/shout/${SHOUT_ID}`;
+
+  /** Stands in for ShoutPage: offers the way back for the shout at `path`. */
+  function ReturnButton({ path }: { path: string }) {
+    const back = useCommentFeedReturn(path);
+    return back ? <button onClick={back}>Назад к ленте комментариев</button> : null;
+  }
+
+  const returnButton = () => screen.queryByRole('button', { name: 'Назад к ленте комментариев' });
+
+  let rowOffset = 0;
+  beforeEach(() => {
+    rowOffset = 0;
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.commentId === COMMENT_ID ? rowOffset : 0;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function leaveFeedFromRow() {
+    renderFeed(
+      <>
+        <OpenedFeed />
+        <ReturnButton path={SHOUT_PATH} />
+      </>,
+    );
+    await screen.findByLabelText('Лента комментов');
+    await pushComment({ content: 'прыжок' });
+    rowOffset = 100;
+    screen.getByTestId('comment-feed-list').scrollTop = 130;
+    fireEvent.click(screen.getByText('прыжок'));
+  }
+
+  it('offers the way back only on the shout reached from the mobile overlay', async () => {
+    stubMatchMedia(true);
+    await leaveFeedFromRow();
+
+    expect(screen.queryByLabelText('Лента комментов')).not.toBeInTheDocument();
+    expect(returnButton()).toBeInTheDocument();
+  });
+
+  it('does not offer it on desktop, where the sidebar never closes', async () => {
+    await leaveFeedFromRow();
+    expect(returnButton()).not.toBeInTheDocument();
+  });
+
+  it('does not offer it on another shout', async () => {
+    stubMatchMedia(true);
+    renderFeed(
+      <>
+        <OpenedFeed />
+        <ReturnButton path="/shout/other" />
+      </>,
+    );
+    await screen.findByLabelText('Лента комментов');
+    await pushComment({ content: 'прыжок' });
+    fireEvent.click(screen.getByText('прыжок'));
+
+    expect(returnButton()).not.toBeInTheDocument();
+  });
+
+  it('reopens the overlay on the tapped row, even after newer rows pushed it down', async () => {
+    stubMatchMedia(true);
+    await leaveFeedFromRow();
+
+    rowOffset = 160; // newer comments arrived above the tapped row meanwhile
+    fireEvent.click(returnButton()!);
+
+    expect(await screen.findByLabelText('Лента комментов')).toBeInTheDocument();
+    expect(screen.getByTestId('comment-feed-list').scrollTop).toBe(190);
+    expect(returnButton()).not.toBeInTheDocument();
+  });
+
+  it('forgets the spot once the feed is opened the usual way', async () => {
+    stubMatchMedia(true);
+    await leaveFeedFromRow();
+
+    fireEvent.click(screen.getByTitle('Показать ленту комментов'));
+    expect(returnButton()).not.toBeInTheDocument();
   });
 });
