@@ -19,6 +19,13 @@ export const COMMENT_FEED_BUFFER_MAX = 100;
 export const COMMENT_FEED_HYDRATE_MIN_INTERVAL_MS = 60_000;
 export const COMMENT_FEED_MOBILE_MQ = '(max-width: 767px)';
 export const COMMENT_FEED_SIDEBAR_WIDTH_PX = 340;
+/** The row sizes in CommentFeedPanel are authored at this fraction of the main feed's type scale. */
+const COMMENT_FEED_AUTHORED_SCALE = 0.75;
+/** Rendered scale relative to the main feed: equal on mobile, 20% smaller beside it on desktop. */
+const COMMENT_FEED_MOBILE_SCALE = 1;
+const COMMENT_FEED_DESKTOP_SCALE = 0.8;
+export const COMMENT_FEED_MOBILE_ZOOM = COMMENT_FEED_MOBILE_SCALE / COMMENT_FEED_AUTHORED_SCALE;
+export const COMMENT_FEED_DESKTOP_ZOOM = COMMENT_FEED_DESKTOP_SCALE / COMMENT_FEED_AUTHORED_SCALE;
 /** Desktop sidebar preference (UI state, not auth) — survives refresh and sign-out. */
 export const COMMENT_FEED_PANEL_OPEN_KEY = 'commentFeedPanelOpen';
 
@@ -395,4 +402,13 @@ export function useCommentFeed(): CommentFeedContextType {
   const ctx = useContext(CommentFeedContext);
   if (!ctx) throw new Error('useCommentFeed must be used within <CommentFeedProvider>');
   return ctx;
+}
+
+/**
+ * True while the full-screen mobile overlay covers the page. Lets page-level code (the main
+ * feed's scroll bookkeeping) stay out of the feed's way without requiring the provider.
+ */
+export function useCommentFeedOverlayOpen(): boolean {
+  const ctx = useContext(CommentFeedContext);
+  return Boolean(ctx?.panelOpen) && isCommentFeedMobileLayout();
 }

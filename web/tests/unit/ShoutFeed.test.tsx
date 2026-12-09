@@ -25,6 +25,10 @@ vi.mock("../../components/ShoutCard", () => ({
 }));
 vi.mock("../../components/ShoutInput", () => ({ default: () => null }));
 
+// Whether the mobile comment-feed overlay is covering the page; flipped per test.
+const overlay = vi.hoisted(() => ({ open: false }));
+vi.mock("../../context/CommentFeedContext", () => ({ useCommentFeedOverlayOpen: () => overlay.open }));
+
 // ── Controllable EventSource mock (same approach as web/hooks/useSSE.test.ts) ─
 class MockEventSource {
   static instances: MockEventSource[] = [];
@@ -100,6 +104,7 @@ beforeEach(() => {
   // (see FEED_SCROLL_STORAGE_KEY) — clear it so one test's unmount can't be
   // read as a pending restore by the next test's mount.
   sessionStorage.clear();
+  overlay.open = false;
   MockEventSource.instances = [];
   vi.stubGlobal("EventSource", MockEventSource);
   vi.stubGlobal(
@@ -302,6 +307,53 @@ describe("ShoutFeed — anchor-based scroll position restore across navigation (
     const saved = JSON.parse(sessionStorage.getItem(FEED_SCROLL_STORAGE_KEY)!);
     expect(saved.shoutId).toBe("r3");
     expect(saved.offsetFromTop).toBe(-80);
+  });
+
+  it("keeps the anchor from before the mobile comment feed opened while the page is scrolled underneath it", async () => {
+    mockFetchShouts([makeShout({ id: "r1" }), makeShout({ id: "r2" })]);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
+    let restoreRects = stubShoutTops({ r1: -50, r2: 300 });
+
+    const { unmount, rerender } = render(<ShoutFeed />, { wrapper });
+    await screen.findByTestId("shout-r2");
+    act(() => { window.dispatchEvent(new Event("scroll")); });
+
+    overlay.open = true;
+    rerender(<ShoutFeed />);
+    restoreRects();
+    restoreRects = stubShoutTops({ r1: -900, r2: -600 }); // scroll chaining carried the hidden page elsewhere
+    act(() => { window.dispatchEvent(new Event("scroll")); });
+
+    unmount(); // e.g. tapping a comment in the overlay
+    restoreRects();
+
+    const saved = JSON.parse(sessionStorage.getItem(FEED_SCROLL_STORAGE_KEY)!);
+    expect(saved.shoutId).toBe("r1");
+    expect(saved.offsetFromTop).toBe(-50);
+  });
+
+  it("puts the page back on the pre-overlay anchor when the overlay closes without navigating", async () => {
+    mockFetchShouts([makeShout({ id: "r1" }), makeShout({ id: "r2" })]);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
+    const scrollBySpy = vi.fn();
+    vi.stubGlobal("scrollBy", scrollBySpy);
+    let restoreRects = stubShoutTops({ r1: -50, r2: 300 });
+
+    const { rerender } = render(<ShoutFeed />, { wrapper });
+    await screen.findByTestId("shout-r2");
+    act(() => { window.dispatchEvent(new Event("scroll")); });
+
+    overlay.open = true;
+    rerender(<ShoutFeed />);
+    restoreRects();
+    restoreRects = stubShoutTops({ r1: 250, r2: 600 }); // the hidden page drifted 300px up the feed
+    expect(scrollBySpy).not.toHaveBeenCalled();
+
+    overlay.open = false;
+    rerender(<ShoutFeed />);
+    restoreRects();
+
+    expect(scrollBySpy).toHaveBeenCalledWith(0, 300);
   });
 
   it("restores by identity: pages until the anchor shout is found, regardless of how many/which items load ahead of it", async () => {

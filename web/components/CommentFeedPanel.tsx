@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  COMMENT_FEED_DESKTOP_ZOOM,
+  COMMENT_FEED_MOBILE_ZOOM,
   COMMENT_FEED_SIDEBAR_WIDTH_PX,
   isCommentFeedMobileLayout,
   useCommentFeed,
@@ -16,6 +18,8 @@ const STICK_TOP_PX = 48;
 /** A row this close in time to the newest comment counts as "at the newest". */
 const NEWEST_TOLERANCE_MS = 5000;
 const REVEAL_TITLE = 'Нажмите, чтобы показать';
+// Set per breakpoint by the style block in CommentFeedPanel; the fallback is the desktop value.
+const COMMENT_FEED_ZOOM = `var(--comment-feed-zoom, ${COMMENT_FEED_DESKTOP_ZOOM})`;
 
 type Navigate = (href: string) => void;
 
@@ -458,10 +462,12 @@ const CommentFeedPanel: React.FC = () => {
       <style>{`
         html.comment-feed-open {
           --comment-feed-width: ${COMMENT_FEED_SIDEBAR_WIDTH_PX}px;
+          --comment-feed-zoom: ${COMMENT_FEED_DESKTOP_ZOOM};
         }
         @media (max-width: 767px) {
           html.comment-feed-open {
             --comment-feed-width: 100%;
+            --comment-feed-zoom: ${COMMENT_FEED_MOBILE_ZOOM};
             overflow: hidden;
           }
           html.comment-feed-open main {
@@ -484,7 +490,12 @@ const CommentFeedPanel: React.FC = () => {
         className="fixed top-[52px] right-0 bottom-0 z-40 flex flex-col bg-th-page border-l border-th-border text-th-text"
         style={{ width: `var(--comment-feed-width, ${COMMENT_FEED_SIDEBAR_WIDTH_PX}px)` }}
       >
-        <div className="relative flex flex-col flex-1 min-h-0">
+        {/*
+          Zoom spans the whole content, scroller included, so the list and its rows are measured
+          in one coordinate space (browsers disagree on how getBoundingClientRect treats zoom).
+          Inset 0 rather than explicit sizes: browsers disagree on how zoom scales percentages.
+        */}
+        <div className="absolute inset-0 flex flex-col" style={{ zoom: COMMENT_FEED_ZOOM }}>
           {!stickToTop && items.length > 0 && (
             <button
               type="button"

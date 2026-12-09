@@ -245,6 +245,18 @@ describe('CommentFeed — open / empty / guest', () => {
     expect(document.documentElement.classList.contains('comment-feed-open')).toBe(false);
   });
 
+  it('scales rows to the main feed on mobile and to 80% of it on desktop', async () => {
+    await renderOpenFeed();
+    // Rows are authored at 75% of the main feed's type scale.
+    const css = document.querySelector('style')!.textContent!;
+    const [desktop, mobile] = css.split('@media (max-width: 767px)');
+    expect(desktop).toMatch(/--comment-feed-zoom:\s*1\.0666/);
+    expect(mobile).toMatch(/--comment-feed-zoom:\s*1\.3333/);
+    expect(screen.getByLabelText('Лента комментов').firstElementChild).toHaveStyle({
+      zoom: 'var(--comment-feed-zoom, 1.0666666666666667)',
+    });
+  });
+
   it('never shows the panel to a guest, even with a stored open preference', () => {
     localStorage.setItem(COMMENT_FEED_PANEL_OPEN_KEY, '1');
     setAuth({ user: null });
