@@ -429,6 +429,63 @@ export const swaggerSpec = {
       },
     },
 
+    "/api/v1/comments": {
+      get: {
+        tags: ["comments"],
+        summary: "List comments across all shouts",
+        description: "Flat listing of live comments on live shouts, ordered by creation time. Auth is optional, but the exclusion flags require a session.",
+        parameters: [
+          { name: "sort", in: "query", schema: { type: "string", enum: ["new", "old"], default: "new" } },
+          { name: "limit", in: "query", schema: { type: "integer", default: 40, minimum: 1, maximum: 100 } },
+          { name: "cursor", in: "query", schema: { type: "string", format: "date-time" }, description: "`nextCursor` of the previous page" },
+          { name: "excludeMine", in: "query", schema: { type: "string", enum: ["true", "false"], default: "false" }, description: "Drop the current user's own comments" },
+          { name: "excludeMyShouts", in: "query", schema: { type: "string", enum: ["true", "false"], default: "false" }, description: "Drop comments on the current user's shouts" },
+        ],
+        responses: {
+          200: {
+            description: "Page of comments, each with a summary of its parent shout",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    comments: {
+                      type: "array",
+                      items: {
+                        allOf: [
+                          { $ref: "#/components/schemas/CommentDto" },
+                          {
+                            type: "object",
+                            properties: {
+                              shout: {
+                                type: "object",
+                                properties: {
+                                  id: { type: "string", format: "uuid" },
+                                  userId: { type: "string", format: "uuid" },
+                                  content: { type: "string" },
+                                  isDeleted: { type: "boolean" },
+                                  visibilityTag: { type: "string", enum: ["", "spoiler", "nsfw", "politics"] },
+                                  hasMedia: { type: "boolean" },
+                                },
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                    hasMore: { type: "boolean" },
+                    nextCursor: { type: "string", format: "date-time", nullable: true },
+                  },
+                },
+              },
+            },
+          },
+          400: { description: "Invalid query parameter", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          401: { description: "Exclusion flag used without a session", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+        },
+      },
+    },
+
     "/api/v1/comments/{id}": {
       delete: {
         tags: ["comments"],

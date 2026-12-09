@@ -4,6 +4,7 @@ import ShoutCard from './ShoutCard';
 import { Shout, Comment } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useContentPreferences } from '../context/ContentPreferencesContext';
+import { useCommentFeedOverlayOpen } from '../context/CommentFeedContext';
 import { useSSE } from '../hooks/useSSE';
 import { scrollToAnchorWhenRendered } from '../utils/scrollAnchor';
 
@@ -138,6 +139,25 @@ const ShoutFeed: React.FC = () => {
   // real values before that happens.
   const liveScrollYRef = useRef(0);
   const liveAnchorRef = useRef<{ shoutId: string; offsetFromTop: number } | null>(null);
+
+  // While the mobile comment-feed overlay covers this page the reader can't see it, yet touch
+  // devices still scroll it underneath (scroll chaining out of the overlay's list). Those
+  // moves must not become the "where was I" anchor: the anchor stays what it was when the
+  // overlay opened, so Назад from a comment lands on the shout the reader left.
+  const overlayOpen = useCommentFeedOverlayOpen();
+  const overlayOpenRef = useRef(overlayOpen);
+  overlayOpenRef.current = overlayOpen;
+
+  const wasOverlayOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    if (wasOverlayOpenRef.current && !overlayOpen && liveAnchorRef.current) {
+      const { shoutId, offsetFromTop } = liveAnchorRef.current;
+      // Deadline in the past: align now if the anchor is rendered, never wait for it.
+      scrollToAnchorWhenRendered(shoutRefs.current, shoutId, offsetFromTop, 0);
+    }
+    wasOverlayOpenRef.current = overlayOpen;
+  }, [overlayOpen]);
+
   useEffect(() => {
     liveScrollYRef.current = window.scrollY;
 
@@ -168,6 +188,7 @@ const ShoutFeed: React.FC = () => {
     recomputeAnchor();
 
     const onScroll = () => {
+      if (overlayOpenRef.current) return;
       liveScrollYRef.current = window.scrollY;
       if (rafId === null) rafId = requestAnimationFrame(recomputeAnchor);
     };

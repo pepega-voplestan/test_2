@@ -26,6 +26,30 @@ export function resolveQuoteText(content, media) {
   return { text: media.media_type === "image" ? "Прикрепленное изображение" : "Прикрепленное видео", mediaOnly: true };
 }
 
+/** Prisma select for a comment that will be shown as a reply quote (see buildCommentQuote). */
+export const QUOTED_COMMENT_SELECT = {
+  id: true,
+  content: true,
+  is_deleted: true,
+  user: { select: { id: true, username: true } },
+  galleryItems: {
+    where: { position: 0 },
+    select: { media: { select: { media_type: true } } },
+  },
+};
+
+/** Reply-quote DTO for a comment row; a deleted comment (any is_deleted value) becomes a tombstone. */
+export function buildCommentQuote(row) {
+  if (row.is_deleted > 0) return { text: "Комментарий удалён", deleted: true, author: null };
+  const media = row.galleryItems[0]?.media;
+  return {
+    ...resolveQuoteText(row.content, media),
+    hasMedia: Boolean(media),
+    deleted: false,
+    author: { id: row.user.id, name: row.user.username },
+  };
+}
+
 /** Wrap async Express handler to forward rejections to error middleware */
 export const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);

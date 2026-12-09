@@ -50,7 +50,19 @@ export interface CommentQuote {
   text: string;
   deleted: boolean;
   mediaOnly?: boolean;
+  /** The quoted comment has an attachment, with or without text. */
+  hasMedia?: boolean;
   author: { id: string; name: string } | null;
+}
+
+/** Parent-shout context sent with a comment by `GET /comments` and the `new_comment` event. */
+export interface ShoutSummary {
+  id: string;
+  userId: string;
+  content: string;
+  isDeleted: boolean;
+  visibilityTag: NonNullable<Shout['visibilityTag']>;
+  hasMedia: boolean;
 }
 
 export interface Comment {

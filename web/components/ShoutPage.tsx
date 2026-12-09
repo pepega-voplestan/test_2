@@ -12,6 +12,7 @@ import { goBack } from '../hooks/useRoute';
 import { useContentPreferences } from '../context/ContentPreferencesContext';
 import { useAuth } from '../context/AuthContext';
 import { useSSE } from '../hooks/useSSE';
+import { useCommentFeedReturn } from '../context/CommentFeedContext';
 import ShoutCard from './ShoutCard';
 
 interface ShoutPageProps {
@@ -20,6 +21,7 @@ interface ShoutPageProps {
 }
 
 const ShoutPage: React.FC<ShoutPageProps> = ({ shoutId, focusCommentId }) => {
+  const returnToCommentFeed = useCommentFeedReturn(`/shout/${shoutId}`);
   const { prefs } = useContentPreferences();
   const { user } = useAuth();
   const [shout, setShout] = useState<Shout | null>(null);
@@ -222,15 +224,28 @@ const ShoutPage: React.FC<ShoutPageProps> = ({ shoutId, focusCommentId }) => {
 
   return (
     <div>
-      <button
-        onClick={goBack}
-        className="flex items-center gap-1.5 text-sm text-th-text-3 hover:text-th-text transition-colors mb-4"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
-          <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
-        </svg>
-        Назад
-      </button>
+      <div className="flex items-center gap-4 mb-4">
+        <button
+          onClick={goBack}
+          className="flex items-center gap-1.5 text-sm text-th-text-3 hover:text-th-text transition-colors"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
+            <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
+          </svg>
+          Назад
+        </button>
+        {returnToCommentFeed && (
+          <button
+            onClick={returnToCommentFeed}
+            className="flex items-center gap-1.5 text-sm text-th-text-3 hover:text-th-text transition-colors"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 20 20">
+              <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
+            </svg>
+            Назад к ленте комментариев
+          </button>
+        )}
+      </div>
 
       {loading && (
         <div className="flex justify-center py-12">
@@ -248,6 +263,7 @@ const ShoutPage: React.FC<ShoutPageProps> = ({ shoutId, focusCommentId }) => {
             shout={shout}
             showMedia={prefs.showMedia}
             isThreadOpen
+            pinCollapsible={false}
             onCommentAdded={handleCommentAdded}
             onDelete={handleDelete}
             onCommentDeleted={handleCommentDeleted}

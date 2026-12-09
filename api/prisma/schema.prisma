@@ -177,6 +177,7 @@ model Comment {
   galleryItems  CommentMedia[]
 
   @@index([shout_id, created_at], name: "idx_comments_shout_created")
+  @@index([created_at], name: "idx_comments_created")
   @@index([user_id], name: "idx_comments_user")
   @@map("comments")
 }

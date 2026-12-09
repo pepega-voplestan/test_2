@@ -5,13 +5,15 @@
 ```
 web/
 ├── components/
-│   ├── Header.tsx              # Auth, navigation, theme toggle, search (auth-only), notification dropdown; logo hides on mobile while search open
+│   ├── Header.tsx              # Auth, navigation, theme toggle, search (auth-only), comments-feed toggle, notification dropdown; logo hides on mobile while search open
 │   ├── AuthModal.tsx           # Login/register/password-reset modal (multi-step, email verification)
 │   ├── ShoutFeed.tsx           # Feed: new/popular/announcements tabs, SSE updates; popular has dual sort
 │   ├── ShoutInput.tsx          # Composer: gallery (up to 5 images via PendingMediaStrip), emoji/GIF, polls, drag-drop, Ctrl+Enter; spoiler/nsfw require media
-│   ├── ShoutCard.tsx           # Shout display: comments, likes, delete, inline edit (60s window with countdown); inline embeds; collapsible pinned shout (eye icon, localStorage); reply composer mirrors ShoutInput's media handling via useMediaAttachments
-│   ├── ShoutPage.tsx           # Single shout detail view (#/shout/:id)
+│   ├── ShoutCard.tsx           # Shout display: comments, likes, delete, inline edit (60s window with countdown); inline embeds; collapsible pinned shout (eye icon, localStorage); `pinCollapsible={false}` on the shout page (pin always expanded, no collapse control); reply composer mirrors ShoutInput's media handling via useMediaAttachments
+│   ├── ShoutPage.tsx           # Single shout detail view (#/shout/:id); always passes pinCollapsible={false}
 │   ├── MentionInput.tsx        # contenteditable composer with @mention autocomplete; ref handle: clear/focus/scrollIntoView/insertText/insertMention/wrapSpoiler/populate
+│   ├── CommentFeedToggle.tsx   # Header icon (before bell) + unseen highlight (icon turns white, no counter) for the live comments sidebar (feature 012)
+│   ├── CommentFeedPanel.tsx    # Right sidebar / mobile overlay: compact comment rows, media icon, shout-tag blur, soft-hide, jump-to-comment, left-side scrollbar
 │   ├── NotificationDropdown.tsx # Bell + unread badge + hover-to-read list + infinite scroll
 │   ├── SearchDropdown.tsx      # Search pill in header: user/shout search via pg_trgm, backdrop close, scroll lock; hidden for guests
 │   ├── ProfilePage.tsx         # Profile view/edit + social links
@@ -30,7 +32,13 @@ web/
 │   ├── SSEContext.tsx          # Single shared EventSource (authenticated only); subscribe(event, handler) pattern
 │   ├── NotificationsContext.tsx # useNotifications()
 │   ├── ContentPreferencesContext.tsx # useContentPreferences()
-│   └── IgnoredUsersContext.tsx # useIgnoredUsers()
+│   ├── IgnoredUsersContext.tsx # useIgnoredUsers()
+│   └── CommentFeedContext.tsx  # useCommentFeed() — live comments sidebar buffer + SSE (feature 012)
+├── utils/
+│   ├── plural.ts               # Russian declension helpers
+│   ├── commentFeedPreview.ts   # previewText / hasAttachment for comments feed
+│   ├── commentFeedTime.ts      # relative Russian timestamps for comments feed
+│   └── renderContent.tsx       # InlineSpoiler + mention/URL render shared by comments feed; `blurred` option blurs everything except @mention links
 ├── hooks/
 │   ├── useRoute.ts             # Hash-based routing
 │   ├── useSSE.ts               # Thin wrapper around SSEContext.subscribe
@@ -41,7 +49,7 @@ web/
 ├── tests/
 │   ├── setup.ts                # DOM mocks (matchMedia, scrollTo)
 │   ├── helpers.tsx             # renderWithProviders()
-│   └── unit/                   # effectiveLength, plural, GalleryCarousel, Lightbox, PendingMediaStrip, useMediaAttachments, composerParity, ShoutFeed, ShoutPage
+│   └── unit/                   # effectiveLength, plural, GalleryCarousel, Lightbox, PendingMediaStrip, useMediaAttachments, composerParity, ShoutFeed, ShoutPage, CommentFeed
 ├── public/                     # favicon.svg, manifest.json, robots.txt, sitemap.xml, social icons (steam.svg, xbox.svg, playstation.svg, epicgames.png, boosty.png, retroachievements.png, battlenet.webp, exophase-com-icon.png, backloggd-icon-filled-256.webp, myshows.png)
 ├── App.tsx, index.tsx, types.ts, index.html
 ├── vite.config.ts              # Dev proxy: /api and /media → localhost:3000
@@ -51,15 +59,16 @@ web/
 ## Frontend Code Conventions
 
 - Functional components, TypeScript strict; source directly under `web/` (no `src/` subdirectory)
-- Context hooks: `useAuth()`, `useTheme()`, `useSSEContext()` / `useSSE(listeners)`, `useNotifications()`, `useContentPreferences()`, `useIgnoredUsers()`
+- Context hooks: `useAuth()`, `useTheme()`, `useSSEContext()` / `useSSE(listeners)`, `useNotifications()`, `useContentPreferences()`, `useIgnoredUsers()`, `useCommentFeed()`
 - `useIgnoredUsers()` provides: `ignoredUserIds`, `isIgnored()`, `addIgnoredUser()`, `removeIgnoredUser()`
+- `useCommentFeed()` provides: `panelOpen`, `setPanelOpen`/`togglePanel`, `items`, `hasUnseen`, soft-hide helpers, `hydrateFromFeed`
 - Auth flow: 2-step registration (send code → verify); password reset (send code → verify → new password)
 - Hash routing via `useRoute.ts`: `#/` (feed), `#/profile/:id`, `#/shout/:id`
 - Tailwind via CDN; theme tokens `th-*` classes backed by CSS vars `--th-*`; dark mode via `.dark` on `<html>`
 - Fetch with `credentials: "include"`; optimistic UI (likes, delete) with rollback on error
 - PascalCase components, camelCase functions/variables; all UI text in Russian with proper declensions
-- Context provider order (outermost first): `ThemeProvider → AuthProvider → SSEProvider → ContentPreferencesProvider → IgnoredUsersProvider → NotificationsProvider`
-- `SSEProvider` must wrap `NotificationsProvider` and any component using `useSSE`/`useSSEContext`; `AuthProvider` must stay an ancestor of `SSEProvider` (it consumes `useAuth`)
+- Context provider order (outermost first): `ThemeProvider → AuthProvider → SSEProvider → ContentPreferencesProvider → IgnoredUsersProvider → CommentFeedProvider → NotificationsProvider`
+- `SSEProvider` must wrap `NotificationsProvider`, `CommentFeedProvider`, and any component using `useSSE`/`useSSEContext`; `AuthProvider` must stay an ancestor of `SSEProvider` (it consumes `useAuth`); `CommentFeedProvider` must sit under `IgnoredUsersProvider` (soft-hide); `CommentFeedPanel` must be rendered under `ContentPreferencesProvider` (shout-tag blur reads `showNsfw`/`showPolitics`)
 - `SSEProvider` consumes `useAuth()` and opens the `EventSource` **only for an authenticated user** — never while auth is `loading`, never for anonymous visitors. It connects on sign-in and tears the connection down on sign-out (effect keyed on the user id); this mirrors the server-side 401 gate on `/api/v1/events`
 - Unused vars prefixed `_`
 
@@ -74,7 +83,15 @@ web/
 - **Social links**: 14 platforms (steam, playstation, xbox, battlenet, epicgames, retroachievements, exophase, backloggd, youtube, myshows, telegram, x, discord, boosty), one per platform per user. Plain-text socials (Battle.net, Epic Games, Discord, Telegram) are stored as raw values; any social whose stored value isn't an `http(s)` URL renders as a copy-to-clipboard badge rather than a link.
 - Lightbox: drag-to-dismiss (vertical swipe + velocity), Escape, click-outside, scroll lock. Pointer events (unified mouse/touch). Pinch-to-zoom, scroll-to-zoom, pan when zoomed, double-tap/click to toggle zoom.
 - **`NotificationDropdown.tsx`**: bell icon + unread badge in Header; notifications as `<a>` elements (right-click open in new tab); actor avatar, text, snippet, relative timestamp; "mark all read" button; infinite scroll via `IntersectionObserver`.
-- **Collapsible pinned shout**: eye icon in ShoutCard owner header toggles collapse. State persisted in `localStorage` at `pinnedCollapsed:${shoutId}`; stale keys pruned on feed reset (when current pinned id changes); `unpin_shout` SSE clears the key immediately.
+- **Collapsible pinned shout**: eye icon in ShoutCard owner header toggles collapse. State persisted in `localStorage` at `pinnedCollapsed:${shoutId}`; stale keys pruned on feed reset (when current pinned id changes); `unpin_shout` SSE clears the key immediately. `pinCollapsible={false}` (ShoutPage) renders the pin expanded without the collapse control and never writes the key — the stored preference only changes via an explicit click in the feed.
+- **Live comments feed (feature 012)**: auth-only header toggle before the bell opens a right sidebar (desktop 340px, overlays the right edge without shifting `main`; mobile ≤767px full overlay under the header; scrollbar on the left via `direction: rtl` on the scroller). Spec: `specs/012-comments-feed/`.
+  - **Data**: buffer of the newest 100 comments, no pagination. Hydrates from `GET /api/v1/comments?limit=100&excludeMine=true&excludeMyShouts=true` (upsert-only merge; throttled to once per 60s, also on tab resume / `online`) and stays live via SSE. The viewer's own comments and comments on the viewer's shouts never enter the buffer (they already arrive as notifications): the server filters the listing, the client filters `new_comment` using the `shout` summary in the event (an event without it is ignored).
+  - **SSE**: `new_comment` prepends; `edit_comment` updates the row and the reply line of rows quoting it (`quote` in the event); `delete_comment` removes the row and turns reply lines quoting it into «Комментарий удалён»; `edit_shout` updates the shout quote; `delete_shout` / `remove_shout` drop every row of that shout.
+  - **Row** (max 200px tall): one-line shout quote → optional reply line (reply icon, `@author:` profile link, quoted text) → author line (avatar ≈ nick height, nick, time) → body clamped to 4 lines (3 when the reply line is present). Attachments are shown only as a media icon at the end of the quote/body, or alone when there is no text (Constitution III — never a thumbnail). URLs stay plain text. Inline `||spoilers||` behave as in the main feed.
+  - **Shout tags**: a row under a `spoiler` shout is always blurred; `nsfw` / `politics` rows are blurred unless `prefs.showNsfw` / `prefs.showPolitics`. Blur covers the shout quote, reply quote, body and media icons — not the avatar, nick or @mentions. First click on a blurred row reveals it (per comment id, in memory), the second navigates.
+  - **Clicks**: shout quote → `/shout/:id`; reply line → `/shout/:id?comment=:replyToId`; body / its media icon → `/shout/:id?comment=:id`; avatar, nick, @mention → `/profile/:id`. Navigating closes the panel on mobile only; a revealing click never closes it.
+  - **Follow newest**: while at the top the list auto-scrolls to new comments. Scrolling away shows «К новым ↑»; it disappears (and following resumes) on click, at `scrollTop ≤ 48px`, or when scrolling up reaches a row no more than 5s older than the newest comment.
+  - **Persistence**: buffer and reveals are in-memory. The desktop open/closed preference lives in `localStorage` (`commentFeedPanelOpen`) and survives refresh and sign-out/sign-in; the panel is only rendered for a signed-in user (never during auth loading). The mobile overlay always starts closed and never reads or writes that key.
 - **Inline editing (shout/comment)**: edit button appears for the author within 60s of creation, with a live countdown. Uses `MentionInput` with `populate()` to pre-fill existing content. Saves via `PUT /shouts/:id` or `PUT /comments/:id`; result broadcast via `edit_shout`/`edit_comment` SSE to all clients.
 
 ## Mobile & iOS — Known Issues and Rules

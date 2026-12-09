@@ -1,4 +1,5 @@
 name: Deploy
+run-name: Deploy to ${{ inputs.target }} (${{ github.ref_name }})
 
 on:
   workflow_dispatch:
@@ -73,6 +74,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   deploy:
+    name: deploy → ${{ inputs.target }}
     needs: build-and-push
     runs-on: ubuntu-latest
 

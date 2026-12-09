@@ -215,5 +215,16 @@ export const giphyIdParamSchema = z.object({
   giphyId: giphyIdField,
 });
 
+// z.coerce.boolean() would read the string "false" as true.
+const queryFlag = z.enum(["true", "false"]).default("false").transform((v) => v === "true");
+
+export const commentsListSchema = z.object({
+  sort: z.enum(["new", "old"]).default("new"),
+  limit: z.coerce.number().int().min(1).max(100).default(40),
+  cursor: z.string().datetime().optional(),
+  excludeMine: queryFlag,
+  excludeMyShouts: queryFlag,
+});
+
 export const GIF_FAVORITES_MAX = 500;
 export const USER_GIFS_MAX = 30;
