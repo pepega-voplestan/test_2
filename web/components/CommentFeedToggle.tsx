@@ -12,7 +12,8 @@ const CommentFeedToggle: React.FC = () => {
         aria-pressed={panelOpen}
         onClick={togglePanel}
         className={`relative p-2 transition-colors ${
-          panelOpen || hasUnseen ? 'text-th-text' : 'hover:text-th-text'
+          // Hover only where a pointer really hovers: on touch a tap leaves :hover stuck on the button.
+          panelOpen || hasUnseen ? 'text-th-text' : '[@media(hover:hover)]:hover:text-th-text'
         }`}
       >
         <svg
