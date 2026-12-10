@@ -19,14 +19,16 @@ import { hasAttachment, previewText } from '../utils/commentFeedPreview';
 export const COMMENT_FEED_BUFFER_MAX = 100;
 export const COMMENT_FEED_HYDRATE_MIN_INTERVAL_MS = 60_000;
 export const COMMENT_FEED_MOBILE_MQ = '(max-width: 767px)';
-export const COMMENT_FEED_SIDEBAR_WIDTH_PX = 340;
-/** The row sizes in CommentFeedPanel are authored at this fraction of the main feed's type scale. */
-const COMMENT_FEED_AUTHORED_SCALE = 0.75;
-/** Rendered scale relative to the main feed: equal on mobile, 20% smaller beside it on desktop. */
-const COMMENT_FEED_MOBILE_SCALE = 1;
-const COMMENT_FEED_DESKTOP_SCALE = 0.8;
-export const COMMENT_FEED_MOBILE_ZOOM = COMMENT_FEED_MOBILE_SCALE / COMMENT_FEED_AUTHORED_SCALE;
-export const COMMENT_FEED_DESKTOP_ZOOM = COMMENT_FEED_DESKTOP_SCALE / COMMENT_FEED_AUTHORED_SCALE;
+/** Too narrow for the feed (min ~560px) and the sidebar side by side: the panel becomes a drawer. */
+export const COMMENT_FEED_DRAWER_MQ = '(min-width: 768px) and (max-width: 1023px)';
+export const COMMENT_FEED_SIDEBAR_WIDTH_PX = 408;
+/** The row sizes in CommentFeedPanel are authored for this body text size. */
+const COMMENT_FEED_AUTHORED_BODY_PX = 11.25;
+/** Rendered body size: the main feed's 15px on mobile, one step down beside it on desktop. */
+const COMMENT_FEED_MOBILE_BODY_PX = 15;
+const COMMENT_FEED_DESKTOP_BODY_PX = 13;
+export const COMMENT_FEED_MOBILE_ZOOM = COMMENT_FEED_MOBILE_BODY_PX / COMMENT_FEED_AUTHORED_BODY_PX;
+export const COMMENT_FEED_DESKTOP_ZOOM = COMMENT_FEED_DESKTOP_BODY_PX / COMMENT_FEED_AUTHORED_BODY_PX;
 /** Desktop sidebar preference (UI state, not auth) — survives refresh and sign-out. */
 export const COMMENT_FEED_PANEL_OPEN_KEY = 'commentFeedPanelOpen';
 
@@ -34,6 +36,19 @@ export const COMMENT_FEED_PANEL_OPEN_KEY = 'commentFeedPanelOpen';
 const HYDRATE_URL = `/api/v1/comments?limit=${COMMENT_FEED_BUFFER_MAX}&excludeMine=true&excludeMyShouts=true`;
 
 const DELETED_QUOTE: CommentQuote = { text: 'Комментарий удалён', deleted: true, author: null };
+
+/** Ignoring someone hides the whole conversation under their shouts, whoever wrote the comment. */
+export function isUnderIgnoredShout(item: CommentFeedItem, isIgnored: (userId: string) => boolean): boolean {
+  return item.shoutUserId !== '' && isIgnored(item.shoutUserId);
+}
+
+export function isCommentFeedDrawerLayout(): boolean {
+  try {
+    return window.matchMedia(COMMENT_FEED_DRAWER_MQ).matches;
+  } catch {
+    return false;
+  }
+}
 
 export function isCommentFeedMobileLayout(): boolean {
   try {
@@ -336,9 +351,7 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
 
     setItems((prev) => newestFirst([item, ...prev]));
     // The panel never renders these rows, so they must not light the toggle either.
-    const hiddenInOwnShout =
-      item.userId !== '' && item.userId === item.shoutUserId && isIgnoredRef.current(item.userId);
-    if (!panelOpenRef.current && !hiddenInOwnShout) setHasUnseen(true);
+    if (!panelOpenRef.current && !isUnderIgnoredShout(item, isIgnoredRef.current)) setHasUnseen(true);
   }, []);
 
   const onEditComment = useCallback((data: Record<string, unknown>) => {

@@ -56,6 +56,22 @@ function stubMatchMedia(mobile: boolean) {
   );
 }
 
+function stubDrawerMatchMedia() {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
+      matches: String(query).includes('min-width: 768px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+}
+
 afterEach(() => {
   cleanup();
   document.documentElement.classList.remove('comment-feed-open');
@@ -252,16 +268,30 @@ describe('CommentFeed — open / empty / guest', () => {
     expect(document.documentElement.classList.contains('comment-feed-open')).toBe(false);
   });
 
-  it('scales rows to the main feed on mobile and to 80% of it on desktop', async () => {
+  it('renders body text at the main feed size on mobile and at 13px beside it on desktop', async () => {
     await renderOpenFeed();
-    // Rows are authored at 75% of the main feed's type scale.
+    // Rows are authored for an 11.25px body.
     const css = document.querySelector('style')!.textContent!;
     const [desktop, mobile] = css.split('@media (max-width: 767px)');
-    expect(desktop).toMatch(/--comment-feed-zoom:\s*1\.0666/);
+    expect(desktop).toMatch(/--comment-feed-zoom:\s*1\.1555/);
     expect(mobile).toMatch(/--comment-feed-zoom:\s*1\.3333/);
     expect(screen.getByLabelText('Лента комментов').firstElementChild).toHaveStyle({
-      zoom: 'var(--comment-feed-zoom, 1.0666666666666667)',
+      zoom: `var(--comment-feed-zoom, ${13 / 11.25})`,
     });
+  });
+
+  it('closes the drawer on Escape and on a backdrop click, but not the desktop sidebar', async () => {
+    await renderOpenFeed();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByLabelText('Лента комментов')).toBeInTheDocument();
+
+    stubDrawerMatchMedia();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByLabelText('Лента комментов')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle('Показать ленту комментов'));
+    fireEvent.click(document.getElementById('comment-feed-backdrop')!);
+    expect(screen.queryByLabelText('Лента комментов')).not.toBeInTheDocument();
   });
 
   it('never shows the panel to a guest, even with a stored open preference', () => {
@@ -341,6 +371,13 @@ describe('CommentFeed — live SSE', () => {
     setIgnored(['u2']);
     renderFeed(<Feed />);
     await pushComment({ user: { id: 'u2', name: 'Аня', avatar: '' } }, { userId: 'u2' });
+    expect(screen.getByTitle('Показать ленту комментов')).not.toHaveClass('text-th-text');
+  });
+
+  it("does not highlight for someone else's comment under an ignored author's shout", async () => {
+    setIgnored(['shout-author']);
+    renderFeed(<Feed />);
+    await pushComment({ user: { id: 'u2', name: 'Аня', avatar: '' } });
     expect(screen.getByTitle('Показать ленту комментов')).not.toHaveClass('text-th-text');
   });
 
@@ -446,14 +483,13 @@ describe('CommentFeed — soft-hide', () => {
     expect(screen.queryByText('скрыто')).not.toBeInTheDocument();
   });
 
-  it('hides the shout quote when the shout author is ignored', async () => {
+  it("hides every comment under an ignored author's shout, whoever wrote it", async () => {
     setIgnored(['shout-author']);
     await renderOpenFeed();
     await pushComment({ content: 'чужой коммент' });
 
-    expect(screen.getByText('чужой коммент')).toBeInTheDocument();
-    expect(screen.queryByTestId('comment-feed-shout-quote')).not.toBeInTheDocument();
-    expect(screen.queryByText('Текст вопля')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('comment-feed-row')).not.toBeInTheDocument();
+    expect(screen.queryByText('чужой коммент')).not.toBeInTheDocument();
   });
 
   it("renders nothing for an ignored author's comment under their own shout, and restores it on un-ignore", async () => {
@@ -784,7 +820,7 @@ describe('CommentFeed — follow newest / jump button', () => {
     await pushComment({ id: 'old', timestamp: at(60) });
   }
 
-  const jumpButton = () => screen.queryByText('К новым ↑');
+  const jumpButton = () => screen.queryByRole('button', { name: 'К новым' });
 
   it('shows the button after scrolling away and hides it again at the top', async () => {
     await setup();
@@ -929,7 +965,27 @@ describe('CommentFeed — back to the comment feed from a shout', () => {
 
     expect(await screen.findByLabelText('Лента комментов')).toBeInTheDocument();
     expect(screen.getByTestId('comment-feed-list').scrollTop).toBe(190);
+    expect(screen.getByRole('button', { name: 'К новым' })).toBeInTheDocument();
     expect(returnButton()).not.toBeInTheDocument();
+  });
+
+  it('offers no jump to the newest after coming back to the top row', async () => {
+    stubMatchMedia(true);
+    renderFeed(
+      <>
+        <OpenedFeed />
+        <ReturnButton path={SHOUT_PATH} />
+      </>,
+    );
+    await screen.findByLabelText('Лента комментов');
+    await pushComment({ content: 'прыжок' });
+    fireEvent.click(screen.getByText('прыжок'));
+
+    fireEvent.click(returnButton()!);
+
+    expect(await screen.findByLabelText('Лента комментов')).toBeInTheDocument();
+    expect(screen.getByTestId('comment-feed-list').scrollTop).toBe(0);
+    expect(screen.queryByRole('button', { name: 'К новым' })).not.toBeInTheDocument();
   });
 
   it('forgets the spot once the feed is opened the usual way', async () => {
