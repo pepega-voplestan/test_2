@@ -3,7 +3,9 @@ import {
   COMMENT_FEED_DESKTOP_ZOOM,
   COMMENT_FEED_MOBILE_ZOOM,
   COMMENT_FEED_SIDEBAR_WIDTH_PX,
+  isCommentFeedDrawerLayout,
   isCommentFeedMobileLayout,
+  isUnderIgnoredShout,
   useCommentFeed,
   type CommentFeedItem,
 } from '../context/CommentFeedContext';
@@ -18,6 +20,11 @@ const STICK_TOP_PX = 48;
 /** A row this close in time to the newest comment counts as "at the newest". */
 const NEWEST_TOLERANCE_MS = 5000;
 const REVEAL_TITLE = 'Нажмите, чтобы показать';
+// Must match <main>'s px-4 and #main-column's max-w-[700px] in App.tsx.
+const MAIN_PAD_PX = 16;
+const MAIN_COLUMN_MAX_PX = 700;
+const PANEL_GAP_PX = 24;
+const PAIR_MAX_PX = MAIN_PAD_PX + MAIN_COLUMN_MAX_PX + PANEL_GAP_PX + COMMENT_FEED_SIDEBAR_WIDTH_PX + MAIN_PAD_PX;
 // Set per breakpoint by the style block in CommentFeedPanel; the fallback is the desktop value.
 const COMMENT_FEED_ZOOM = `var(--comment-feed-zoom, ${COMMENT_FEED_DESKTOP_ZOOM})`;
 
@@ -145,7 +152,7 @@ function IgnoreOverlay({ onReveal }: { onReveal: () => void }) {
         />
         <path d="M12.454 16.697L9.75 13.992a4 4 0 01-3.742-3.741L2.335 6.578A9.98 9.98 0 00.458 10c1.274 4.057 5.065 7 9.542 7 .847 0 1.669-.105 2.454-.303z" />
       </svg>
-      <span className="text-[0.5625rem] leading-3">Контент от этого пользователя скрыт</span>
+      <span className="text-[0.59375rem] leading-3">Контент от этого пользователя скрыт</span>
     </button>
   );
 }
@@ -201,7 +208,7 @@ function FeedReplyQuote({
   const { isIgnored } = useIgnoredUsers();
 
   const className =
-    'flex items-center gap-[0.1875rem] pr-[0.375rem] mb-[0.2625rem] rounded-[0.1875rem] bg-th-inset/40 text-th-text-4 text-[0.5625rem] leading-3 overflow-hidden w-full';
+    'flex items-center gap-[0.1875rem] pr-[0.375rem] mb-[0.2625rem] rounded-[0.1875rem] bg-th-inset/40 text-th-text-4 text-[0.59375rem] leading-3 overflow-hidden w-full';
 
   const icon = (
     <svg
@@ -276,9 +283,7 @@ function FeedRow({
   onNavigate: Navigate;
 }) {
   const { isIgnored } = useIgnoredUsers();
-  const shoutAuthorIgnored = Boolean(item.shoutUserId) && isIgnored(item.shoutUserId);
-  // An ignored author's own shout and their comments under it are not shown at all.
-  if (shoutAuthorIgnored && item.userId === item.shoutUserId) return null;
+  if (isUnderIgnoredShout(item, isIgnored)) return null;
 
   const commentHref = `/shout/${item.shoutId}?comment=${item.id}`;
   const shoutHref = `/shout/${item.shoutId}`;
@@ -308,12 +313,11 @@ function FeedRow({
           : undefined
       }
     >
-      {shoutAuthorIgnored ? null : (
-        <NavZone
+      <NavZone
           href={shoutHref}
           title={tagHidden ? REVEAL_TITLE : 'Перейти к воплю'}
           testId="comment-feed-shout-quote"
-          className="flex items-center gap-1 min-w-0 text-th-text-4 text-[0.5625rem] leading-3 font-normal mb-[7.5px] px-[0.375rem] py-[0.1875rem] rounded-[0.1875rem] bg-th-inset/40 hover:bg-th-inset/70"
+          className="flex items-center gap-1 min-w-0 text-th-text-4 text-[0.59375rem] leading-3 font-normal mb-[7.5px] px-[0.375rem] py-[0.1875rem] rounded-[0.1875rem] bg-th-inset/40 hover:bg-th-inset/70"
           onNavigate={onNavigate}
         >
           {item.shoutPreview ? (
@@ -325,7 +329,6 @@ function FeedRow({
           )}
           {item.shoutHasMedia ? <MediaIcon blurred={tagHidden} /> : null}
         </NavZone>
-      )}
 
       <div className="border-l-[1.5px] border-th-border-2 pl-3">
         {softHidden ? (
@@ -349,17 +352,17 @@ function FeedRow({
                   <ProfileLink
                     userId={item.userId}
                     onNavigate={onNavigate}
-                    className="text-[0.65625rem] leading-[0.9375rem] font-bold text-th-text-2 truncate max-w-[70%] hover:underline underline-offset-2"
+                    className="text-[11.25px] leading-[0.9375rem] font-bold text-th-text-2 truncate max-w-[70%] hover:underline underline-offset-2"
                   >
                     {item.name || '…'}
                   </ProfileLink>
                 ) : (
-                  <span className="text-[0.65625rem] leading-[0.9375rem] font-bold text-th-text-2 truncate max-w-[70%]">
+                  <span className="text-[11.25px] leading-[0.9375rem] font-bold text-th-text-2 truncate max-w-[70%]">
                     {item.name || '…'}
                   </span>
                 )}
                 <span
-                  className="text-[0.5625rem] leading-3 text-th-text-4 shrink-0"
+                  className="text-[0.59375rem] leading-3 text-th-text-4 shrink-0"
                   title={item.timestamp}
                 >
                   {formatCommentFeedTime(item.timestamp)}
@@ -409,6 +412,7 @@ function topVisibleRowIsNearNewest(list: HTMLElement, items: CommentFeedItem[]):
 const CommentFeedPanel: React.FC = () => {
   const {
     panelOpen,
+    setPanelOpen,
     items,
     stickToTop,
     setStickToTop,
@@ -441,8 +445,10 @@ const CommentFeedPanel: React.FC = () => {
       : null;
     list.scrollTop = anchor ? anchor.offsetTop + restorePoint.anchorDelta : restorePoint.scrollTop;
     lastScrollTopRef.current = list.scrollTop;
+    // Landing at the top fires no scroll event (scrollTop is already 0), so decide here.
+    setStickToTop(list.scrollTop <= STICK_TOP_PX);
     clearRestorePoint();
-  }, [panelOpen, restorePoint, clearRestorePoint]);
+  }, [panelOpen, restorePoint, clearRestorePoint, setStickToTop]);
 
   // On mobile the overlay closes on navigation (see the provider); remember the spot first so
   // the shout page can offer the way back. The desktop sidebar stays open and needs neither.
@@ -477,6 +483,15 @@ const CommentFeedPanel: React.FC = () => {
     if (listRef.current) listRef.current.scrollTop = 0;
   };
 
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isCommentFeedDrawerLayout()) setPanelOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panelOpen, setPanelOpen]);
+
   const revealTag = (commentId: string) => {
     setRevealedTagIds((prev) => new Set(prev).add(commentId));
   };
@@ -485,19 +500,46 @@ const CommentFeedPanel: React.FC = () => {
 
   return (
     <>
+      {/*
+        The feed sits a fixed gap left of the panel and the pair is centred together: <main> reserves
+        the panel's width plus its own side padding, and the panel mirrors that padding on the right.
+        When there is no spare width the feed shrinks first. Below 1024px it would get too narrow, so
+        the panel becomes a drawer, then a full-screen overlay.
+      */}
       <style>{`
         html.comment-feed-open {
-          --comment-feed-width: ${COMMENT_FEED_SIDEBAR_WIDTH_PX}px;
           --comment-feed-zoom: ${COMMENT_FEED_DESKTOP_ZOOM};
+        }
+        #comment-feed-panel {
+          width: ${COMMENT_FEED_SIDEBAR_WIDTH_PX}px;
+        }
+        #comment-feed-backdrop {
+          display: none;
+        }
+        @media (min-width: 1024px) {
+          html.comment-feed-open main {
+            max-width: ${PAIR_MAX_PX}px;
+            padding-right: ${PANEL_GAP_PX + COMMENT_FEED_SIDEBAR_WIDTH_PX + MAIN_PAD_PX}px;
+          }
+          #comment-feed-panel {
+            right: calc(max(0px, (100% - ${PAIR_MAX_PX}px) / 2) + ${MAIN_PAD_PX}px);
+            border-right-width: 1px;
+          }
+        }
+        @media (min-width: 768px) and (max-width: 1023px) {
+          #comment-feed-panel {
+            box-shadow: -8px 0 24px rgb(0 0 0 / 0.25);
+          }
+          #comment-feed-backdrop {
+            display: block;
+          }
         }
         @media (max-width: 767px) {
           html.comment-feed-open {
-            --comment-feed-width: 100%;
             --comment-feed-zoom: ${COMMENT_FEED_MOBILE_ZOOM};
             overflow: hidden;
           }
-          html.comment-feed-open main {
-            margin-right: 0;
+          html.comment-feed-open #main-column {
             visibility: hidden;
             pointer-events: none;
           }
@@ -510,11 +552,17 @@ const CommentFeedPanel: React.FC = () => {
         }
       `}</style>
 
+      <div
+        id="comment-feed-backdrop"
+        aria-hidden="true"
+        className="fixed inset-0 top-[52px] z-[39] bg-black/40"
+        onClick={() => setPanelOpen(false)}
+      />
+
       <aside
         id="comment-feed-panel"
         aria-label="Лента комментов"
         className="fixed top-[52px] right-0 bottom-0 z-40 flex flex-col bg-th-page border-l border-th-border text-th-text"
-        style={{ width: `var(--comment-feed-width, ${COMMENT_FEED_SIDEBAR_WIDTH_PX}px)` }}
       >
         {/*
           Zoom spans the whole content, scroller included, so the list and its rows are measured
@@ -526,9 +574,17 @@ const CommentFeedPanel: React.FC = () => {
             <button
               type="button"
               onClick={jumpToNewest}
-              className="absolute left-1/2 top-2.5 -translate-x-1/2 z-[2] inline-flex border border-th-border bg-th-elevated text-th-text rounded-full px-3 py-1.5 text-xs cursor-pointer shadow-md whitespace-nowrap"
+              aria-label="К новым"
+              title="К новым"
+              className="absolute left-1/2 top-2.5 -translate-x-1/2 z-[2] inline-flex items-center justify-center w-8 h-8 border border-th-border bg-th-elevated text-th-text rounded-full cursor-pointer shadow-md"
             >
-              К новым ↑
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4" aria-hidden="true">
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M10 17a1 1 0 01-1-1V6.414L5.707 9.707a1 1 0 01-1.414-1.414l5-5a1 1 0 011.414 0l5 5a1 1 0 01-1.414 1.414L11 6.414V16a1 1 0 01-1 1z"
+                />
+              </svg>
             </button>
           )}
 
