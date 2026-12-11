@@ -2,6 +2,7 @@ import { Router } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { asyncHandler, utcTimestamp } from "../helpers/common.js";
+import { SYSTEM_USER_ID } from "../helpers/system-user.js";
 import { z } from "zod";
 
 const router = Router();
@@ -20,6 +21,7 @@ async function searchUsers({ q, limit, offset }) {
     SELECT id, username, avatar
     FROM users
     WHERE is_banned = 0
+      AND id <> ${SYSTEM_USER_ID}
       AND username ILIKE ${pattern}
     ORDER BY similarity(username, ${q}) DESC, username ASC
     LIMIT ${limit} OFFSET ${offset}

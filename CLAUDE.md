@@ -57,6 +57,7 @@ make prod             # Docker production (ports 80/443)
 - **Rate limit fallback** — upload + shout-create rate limit falls back to IP if unauthenticated; test both auth states when touching these endpoints
 - **`user_gifs` protects media** — a personal-library GIF is attached to no post, so any reclaim/orphan check consulting only `shout_media`/`comment_media` deletes every user's saved library. Use `hasLiveReference`/`hasAnyReference` in `workers/src/helpers/media-refs.ts`; never open-code the reference check
 - **`buildMedia` can return a video DTO with no `url`** — an expired video (`media_meta.reclaimed.video`) yields `{ type: "video", expired: true, width, height }` with no `url` and no `thumb`. Every `<video src=…>` call site must branch on `expired` and render the Russian tombstone; TypeScript will NOT catch a miss, because React types `src` as optional. Same for an expired image's `full`, which is omitted rather than repointed at `url`
+- **System account «Администрация»** — campaign notices (`campaign_claim_*`) are sent by a real user row, `SYSTEM_USER_ID` in `api/src/helpers/system-user.js` (mirrored in `workers/src/helpers/system-user.ts`), created by the `add_campaigns` migration; `notifications.actor_id` stays NOT NULL. It cannot log in. Any new user listing or search must exclude it (mention autocomplete and user search already do), and test `cleanDb` keeps it
 - **`buildMedia` can return `undefined`** — it does so once `media_meta.reclaimed.files` is true, so the media row outlives its files. Every caller must treat `undefined` as "no media" (`...(media ? { media } : {})`), never assume a DTO; `buildGallery` already filters and collapses below two survivors
 
 ## Key Reference Files
@@ -94,5 +95,5 @@ make prod             # Docker production (ports 80/443)
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/012-comments-feed/plan.md
+at specs/013-winter-sale-wheel/plan.md
 <!-- SPECKIT END -->

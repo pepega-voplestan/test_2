@@ -88,7 +88,8 @@ export interface MentionUser {
 
 export interface Notification {
   id: string;
-  type: 'mention' | 'reply';
+  type: 'mention' | 'reply' | CampaignNotificationType;
+  /** null for system notices (the wheel's claim updates have no sender). */
   actor: { id: string; name: string; avatar: string };
   shoutId: string | null;
   commentId: string | null;
@@ -134,4 +135,89 @@ export interface Shout {
   poll?: Poll;
   isDeleted?: boolean;
   isPinned?: boolean;
+}
+
+/* ── Campaigns (specs/013-winter-sale-wheel/contracts/wheel-api.md) ── */
+
+export type CampaignNotificationType = 'campaign_claim_delivered' | 'campaign_claim_sent_back' | 'campaign_claim_pick_game';
+
+export type CampaignPhase = 'before' | 'playing' | 'locked' | 'closed';
+
+export type CampaignIneligibleReason =
+  | 'registered_after_cutoff'
+  | 'no_shout_before_cutoff'
+  | 'banned'
+  | 'no_steam_link'
+  | 'steam_account_taken';
+
+export interface CampaignOutcomeDTO {
+  position: number;
+  label: string;
+  points: number;
+  chancePercent: number;
+  isJackpot: boolean;
+}
+
+export interface CampaignTierDTO {
+  threshold: number;
+  capEur: number;
+  label: string;
+}
+
+/** Shared campaign data: the same for every user. */
+export interface CampaignDTO {
+  slug: string;
+  mechanic: 'wheel';
+  phase: CampaignPhase;
+  playStartsAt: string;
+  playEndsAt: string;
+  lockAt: string;
+  choiceDeadlineAt: string;
+  repickDeadlineAt: string;
+  saleEndsAt: string;
+  giftingSteamUrl: string;
+  outcomes: CampaignOutcomeDTO[];
+  tiers: CampaignTierDTO[];
+  grandPrizeCapEur: number;
+}
+
+export type CampaignClaimStatus = 'open' | 'locked' | 'sent_back' | 'delivered' | 'forfeited';
+
+export interface CampaignClaimDTO {
+  status: CampaignClaimStatus;
+  isGrandPrize: boolean;
+  tierCapEur: number | null;
+  steamAppUrl: string | null;
+  reason: string | null;
+  canEditGame: boolean;
+}
+
+/** Personal state: only what the page needs to render for the logged-in user. */
+export interface CampaignMe {
+  eligibility: { eligible: true } | { eligible: false; reason: CampaignIneligibleReason };
+  points: number;
+  playedToday: boolean;
+  nextPlayAt: string | null;
+  currentTier: { threshold: number; capEur: number } | null;
+  nextTier: { threshold: number; pointsAway: number } | null;
+  rank: number | null;
+  steamUrl: string | null;
+  pendingSteamChange: boolean;
+  claim: CampaignClaimDTO | null;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  username: string;
+  points: number;
+}
+
+export interface CampaignPlayResult {
+  outcomePosition: number;
+  points: number;
+  label: string;
+  isJackpot: boolean;
+  total: number;
+  unlockedTier: { threshold: number; capEur: number } | null;
+  nextPlayAt: string | null;
 }

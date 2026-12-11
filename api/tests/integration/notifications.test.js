@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import { request, authenticatedAgent, cleanDb, disconnectDb, getTestPrisma } from "../helpers.js";
 import { createUser, createShout, createComment, createNotification } from "../fixtures/index.js";
+import { SYSTEM_USER_ID } from "../../src/helpers/system-user.js";
 
 function daysAgoStr(daysAgo) {
   return new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
@@ -384,5 +385,38 @@ describe("Notifications routes", () => {
       });
       expect(bobUnread).toBe(1);
     });
+  });
+});
+
+describe("Notifications — system notices from the Winter Sale Wheel", () => {
+  beforeEach(async () => {
+    await cleanDb();
+  });
+
+  it("returns wheel notices from the «Администрация» system account", async () => {
+    const user = await createUser();
+    await getTestPrisma().notification.create({
+      data: { user_id: user.id, actor_id: SYSTEM_USER_ID, type: "campaign_claim_delivered" },
+    });
+    const res = await (await authenticatedAgent(user)).get("/api/v1/notifications");
+    expect(res.status).toBe(200);
+    expect(res.body.notifications).toHaveLength(1);
+    expect(res.body.notifications[0]).toMatchObject({
+      type: "campaign_claim_delivered",
+      actor: { id: SYSTEM_USER_ID, name: "Администрация", avatar: "/favicon.svg" },
+      shoutId: null,
+    });
+  });
+
+  it("the system account cannot log in and is hidden from user search and mentions", async () => {
+    const agent = await request();
+    const login = await agent.post("/api/v1/auth/login").send({ login: "Администрация", password: "any-password-123" });
+    expect(login.status).toBe(401);
+    const user = await createUser();
+    const authed = await authenticatedAgent(user);
+    const search = await authed.get("/api/v1/search").query({ q: "Админ", type: "users" });
+    expect(search.body.users ?? []).toEqual([]);
+    const mentions = await authed.get("/api/v1/users/mentions");
+    expect(mentions.body.users.map((u) => u.id)).not.toContain(SYSTEM_USER_ID);
   });
 });

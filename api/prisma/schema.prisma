@@ -24,13 +24,17 @@ model User {
   shoutLikes            ShoutLike[]
   comments              Comment[]
   commentLikes          CommentLike[]
-  receivedNotifications Notification[] @relation("ReceivedNotifications")
-  sentNotifications     Notification[] @relation("SentNotifications")
-  ignoredByMe           IgnoredUser[]  @relation("IgnoredByUser")
-  ignoredByOthers       IgnoredUser[]  @relation("IgnoredTarget")
+  receivedNotifications Notification[]           @relation("ReceivedNotifications")
+  sentNotifications     Notification[]           @relation("SentNotifications")
+  ignoredByMe           IgnoredUser[]            @relation("IgnoredByUser")
+  ignoredByOthers       IgnoredUser[]            @relation("IgnoredTarget")
   socials               Social[]
   gifFavorites          GifFavorite[]
   userGifs              UserGif[]
+  campaignParticipants  CampaignParticipant[]
+  campaignPlays         CampaignPlay[]
+  campaignClaims        CampaignClaim[]
+  steamLinkChanges      SteamLinkChangeRequest[]
 
   @@index([username(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_users_username_trgm")
   @@map("users")
@@ -314,4 +318,199 @@ model Notification {
 
   @@index([user_id, is_read, created_at], name: "idx_notifications_user_unread")
   @@map("notifications")
+}
+
+// ── Campaigns: time-boxed giveaway events (specs/013-winter-sale-wheel) ──
+// `mechanic` decides how a play picks an outcome ('wheel' today); an outcome's `kind` decides what
+// it grants ('points' today), so later events can add mechanics or outcome kinds without new tables.
+// No campaign row is ever deleted; user FKs are Restrict so history cannot vanish with a user.
+
+model Campaign {
+  id                    String    @id @default(uuid())
+  slug                  String    @unique
+  mechanic              String    @default("wheel")
+  play_starts_at        DateTime
+  play_ends_at          DateTime
+  lock_at               DateTime
+  choice_deadline_at    DateTime
+  repick_deadline_at    DateTime
+  sale_ends_at          DateTime
+  account_cutoff_at     DateTime
+  gifting_steam_url     String    @default("")
+  grand_prize_cap_cents Int       @default(10000)
+  // Per-event limits, enforced by the API (not by unique indexes) so a future event can change them.
+  plays_per_day         Int       @default(1)
+  claims_per_user       Int       @default(1)
+  accounts_per_steam    Int       @default(1) // site accounts that may share one Steam account
+  locked_at             DateTime?
+  closed_at             DateTime?
+  created_at            DateTime  @default(now())
+
+  outcomes     CampaignOutcome[]
+  tiers        CampaignTier[]
+  participants CampaignParticipant[]
+  plays        CampaignPlay[]
+  claims       CampaignClaim[]
+  steamChanges SteamLinkChangeRequest[]
+  flags        CampaignFlag[]
+  auditLog     CampaignAuditLog[]
+  mailLog      CampaignMailLog[]
+
+  @@map("campaigns")
+}
+
+model CampaignOutcome {
+  id          String  @id @default(uuid())
+  campaign_id String
+  position    Int
+  kind        String  @default("points")
+  points      Int
+  weight      Int // tenths of a percent; a campaign's weights sum to 1000
+  label       String
+  is_jackpot  Boolean @default(false)
+
+  campaign Campaign       @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  plays    CampaignPlay[]
+
+  @@unique([campaign_id, position])
+  @@map("campaign_outcomes")
+}
+
+model CampaignTier {
+  id          String @id @default(uuid())
+  campaign_id String
+  threshold   Int
+  cap_cents   Int
+  label       String
+
+  campaign Campaign        @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  claims   CampaignClaim[]
+
+  @@unique([campaign_id, threshold])
+  @@map("campaign_tiers")
+}
+
+model CampaignParticipant {
+  id            String   @id @default(uuid())
+  campaign_id   String
+  user_id       String
+  steam_url     String // snapshot at the first play: the only address a gift may go to
+  steam_key     String // steamID64, or a normalized profile path when it cannot be resolved
+  first_play_at DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([campaign_id, user_id])
+  @@index([campaign_id, steam_key], name: "idx_campaign_participants_campaign_steam")
+  @@map("campaign_participants")
+}
+
+model CampaignPlay {
+  id          String   @id @default(uuid())
+  campaign_id String
+  user_id     String
+  day         DateTime @db.Date // Moscow calendar date, computed by the server
+  outcome_id  String
+  points      Int
+  created_at  DateTime @default(now())
+
+  campaign Campaign        @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user     User            @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  outcome  CampaignOutcome @relation(fields: [outcome_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([campaign_id, user_id, day], name: "idx_campaign_plays_campaign_user_day")
+  @@map("campaign_plays")
+}
+
+model CampaignClaim {
+  id                   String    @id @default(uuid())
+  campaign_id          String
+  user_id              String
+  status               String    @default("open") // open | locked | sent_back | delivered | forfeited
+  tier_id              String?
+  is_grand_prize       Boolean   @default(false)
+  steam_app_id         Int?
+  steam_app_url        String?
+  steam_app_name       String? // filled by the admin price check
+  steam_url            String?
+  profile_checked_at   DateTime?
+  profile_checked_note String?
+  price_cents          Int?
+  price_currency       String?
+  price_checked_at     DateTime?
+  reason               String?
+  handled_at           DateTime?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @updatedAt
+
+  campaign Campaign      @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user     User          @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tier     CampaignTier? @relation(fields: [tier_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([campaign_id, user_id], name: "idx_campaign_claims_campaign_user")
+  @@index([campaign_id, status], name: "idx_campaign_claims_campaign_status")
+  @@map("campaign_claims")
+}
+
+model SteamLinkChangeRequest {
+  id          String    @id @default(uuid())
+  campaign_id String
+  user_id     String
+  old_url     String
+  new_url     String?
+  status      String    @default("pending") // pending | approved | rejected | withdrawn (user reverted to the recorded link)
+  decided_at  DateTime?
+  created_at  DateTime  @default(now())
+
+  campaign Campaign @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([campaign_id, status], name: "idx_steam_changes_campaign_status")
+  @@map("steam_link_change_requests")
+}
+
+model CampaignFlag {
+  id          String   @id @default(uuid())
+  campaign_id String
+  kind        String // timing
+  key         String
+  user_ids    String[]
+  status      String   @default("open") // open | resolved
+  created_at  DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([campaign_id, kind, key])
+  @@map("campaign_flags")
+}
+
+model CampaignAuditLog {
+  id          String   @id @default(uuid())
+  campaign_id String
+  actor       String // admin login email, or system:campaign-tick
+  action      String
+  target_type String
+  target_id   String
+  details     Json     @default("{}")
+  created_at  DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([campaign_id, created_at], name: "idx_campaign_audit_campaign_created")
+  @@map("campaign_audit_log")
+}
+
+model CampaignMailLog {
+  id          String   @id @default(uuid())
+  campaign_id String
+  kind        String
+  key         String
+  sent_at     DateTime @default(now())
+  ok          Boolean  @default(true)
+
+  campaign Campaign @relation(fields: [campaign_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([campaign_id, kind, key])
+  @@map("campaign_mail_log")
 }

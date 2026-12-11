@@ -1,19 +1,23 @@
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
-import AdminJS, { ComponentLoader } from "adminjs";
+import AdminJS, { ComponentLoader, ValidationError } from "adminjs";
 import AdminJSExpress from "@adminjs/express";
 import { Database, Resource, getModelByName } from "@adminjs/prisma";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { getClientStats, broadcast } from "./sse.js";
 import { verifyPassword } from "./auth.js";
+import * as campaignActions from "./admin-campaign-actions.js";
 
 AdminJS.registerAdapter({ Database, Resource });
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const componentLoader = new ComponentLoader();
+const THEME_CSS = "theme.css";
 const Components = {
   Dashboard: componentLoader.add("Dashboard", join(__dirname, "admin-dashboard")),
+  CampaignOverview: componentLoader.add("CampaignOverview", join(__dirname, "admin-campaigns")),
+  SendBackForm: componentLoader.add("SendBackForm", join(__dirname, "admin-send-back")),
 };
 
 let _dashRedis = null;
@@ -56,6 +60,157 @@ async function getSessionStats() {
     return null;
   }
 }
+
+/* ───────────────────────── Winter Sale Wheel helpers ─────────────────────────
+   Every handler catches its own errors: an uncaught error here exits the process in
+   production. The actions themselves live in admin-campaign-actions.js. */
+
+/**
+ * `isVisible(params)` hides a button when it does not apply to the record's current state (the
+ * action itself still re-checks). With a `component`, the action is a form: GET renders it and only
+ * the POST runs, with the form's fields passed to `run`.
+ */
+function campaignRecordAction({ label, icon, run, idKey = "claimId", guard, isVisible, component = false }) {
+  return {
+    actionType: "record",
+    label,
+    icon,
+    component,
+    ...(guard ? { guard } : {}),
+    ...(isVisible ? { isVisible: ({ record }) => !record || isVisible(record.params) } : {}),
+    handler: async (request, response, context) => {
+      const { record, resource, currentAdmin, h } = context;
+      if (component && request.method !== "post") return { record: record.toJSON(currentAdmin) };
+      let result;
+      try {
+        result = await run({ ...(request.payload ?? {}), [idKey]: record.params.id, admin: currentAdmin?.email ?? "admin" });
+      } catch (err) {
+        console.error(`[Admin] Wheel action "${label}" failed:`, err);
+        result = { ok: false, message: "Не удалось выполнить действие — подробности в логах сервера" };
+      }
+      return {
+        record: record.toJSON(currentAdmin),
+        redirectUrl: h.recordActionUrl({
+          resourceId: resource._decorated?.id() || resource.id(),
+          recordId: record.params.id,
+          actionName: "show",
+        }),
+        notice: { message: result.message, type: result.ok ? "success" : "error" },
+      };
+    },
+  };
+}
+
+/** Settings (event, outcomes, tiers) freeze at the start (FR-035); every edit is audited (FR-036). */
+function frozenCampaignSettings(resourceName) {
+  // AdminJS names the relation field `campaign` (not the `campaign_id` column) in payloads and params.
+  const campaignIdOf = (request, context) =>
+    resourceName === "Campaign"
+      ? context.record?.params?.id
+      : request.payload?.campaign ?? context.record?.params?.campaign ?? request.payload?.campaign_id ?? context.record?.params?.campaign_id;
+
+  const before = async (request, context) => {
+    if (request.method !== "post") return request;
+    let blocker;
+    try {
+      blocker = await campaignActions.settingsEditBlocker({
+        campaignId: campaignIdOf(request, context),
+        settings: resourceName === "Campaign" ? { ...context.record?.params, ...request.payload } : null,
+      });
+    } catch (err) {
+      console.error(`[Admin] Wheel settings check failed for ${resourceName}:`, err);
+      blocker = "Не удалось проверить, можно ли менять настройки — попробуйте ещё раз";
+    }
+    if (blocker) throw new ValidationError({}, { message: blocker });
+    context.settingsBefore = context.record?.params ?? null;
+    return request;
+  };
+
+  const after = async (response, request, context) => {
+    if (request.method !== "post" || !response.record?.params?.id || response.record.errors?.length) return response;
+    try {
+      const params = response.record.params;
+      await campaignActions.auditSettingsEdit({
+        campaignId: resourceName === "Campaign" ? params.id : params.campaign ?? params.campaign_id,
+        admin: context.currentAdmin?.email ?? "admin",
+        resource: resourceName,
+        targetId: params.id,
+        before: context.settingsBefore ?? null,
+        after: params,
+      });
+    } catch (err) {
+      console.error(`[Admin] Wheel settings audit failed for ${resourceName}:`, err);
+    }
+    return response;
+  };
+
+  return { new: { before, after }, edit: { before, after }, delete: { isAccessible: false }, bulkDelete: { isAccessible: false } };
+}
+
+/** Readable claim columns (player, points, prize, game, price vs cap) for the list and show pages. */
+async function withClaimColumns(response) {
+  try {
+    await campaignActions.decorateClaims(response.records ?? (response.record ? [response.record] : []));
+  } catch (err) {
+    console.error("[Admin] Campaign claim columns failed:", err);
+  }
+  return response;
+}
+
+/** Usernames instead of ids: `user` relation → `owner`, flag `user_ids` → `players`. */
+// Mirrors TIMING_MIN_DAYS in workers/src/jobs/campaign-tick.ts.
+const FLAG_EXPLANATION =
+  "Эти аккаунты крутили колесо в одну и ту же минуту не меньше 5 дней — возможно, ими управляет один человек. " +
+  "Сигнал ничего не блокирует. Сравните профили (даты регистрации, вопли, Steam); если совпадение случайное, " +
+  "нажмите «Проверено — всё в порядке». Если это мультиаккаунт — заблокируйте лишние аккаунты, их заявки станут недействительными.";
+
+async function withUsernames(response) {
+  try {
+    const records = response.records ?? (response.record ? [response.record] : []);
+    const idsOf = (r) => [r.params.user, ...Object.keys(r.params).filter((k) => k.startsWith("user_ids.")).map((k) => r.params[k])].filter(Boolean);
+    const ids = [...new Set(records.flatMap(idsOf))];
+    if (ids.length === 0) return response;
+    const users = await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, is_banned: true } });
+    const name = new Map(users.map((u) => [u.id, u.is_banned ? `${u.username} (Заблокирован)` : u.username]));
+    for (const r of records) {
+      if (r.params.user) r.params.owner = name.get(r.params.user) ?? r.params.user;
+      const flagged = Object.keys(r.params).filter((k) => k.startsWith("user_ids.")).map((k) => name.get(r.params[k]) ?? r.params[k]);
+      if (flagged.length) {
+        r.params.players = flagged.join(", ");
+        r.params.explanation = FLAG_EXPLANATION;
+      }
+    }
+  } catch (err) {
+    console.error("[Admin] Campaign usernames lookup failed:", err);
+  }
+  return response;
+}
+
+const CLAIM_STATUS_VALUES = [
+  { value: "open", label: "Открыта" },
+  { value: "locked", label: "Зафиксирована" },
+  { value: "sent_back", label: "Ждёт новую игру" },
+  { value: "delivered", label: "Вручена" },
+  { value: "forfeited", label: "Сгорела" },
+];
+
+const NAV_MAIN = { name: "Зимнее колесо", icon: "Gift" };
+
+// AdminJS hands booleans back as true/"true" depending on the path, so compare loosely.
+const isTrue = (v) => v === true || v === "true";
+const isActiveClaim = (p) => !["delivered", "forfeited"].includes(p.status);
+const NAV_DATA = { name: "Зимнее колесо — данные", icon: "Settings" };
+
+const virtualText = (list = true) => ({ type: "string", isVisible: { list, show: true, edit: false, filter: false } });
+
+const READ_ONLY_ACTIONS = {
+  new: { isAccessible: false },
+  edit: { isAccessible: false },
+  delete: { isAccessible: false },
+  bulkDelete: { isAccessible: false },
+};
+
+const CLAIM_EDITABLE = ["reason", "profile_checked_note"];
 
 export async function setupAdmin() {
   // ── Validate required env vars ──
@@ -437,8 +592,252 @@ export async function setupAdmin() {
         },
       },
 
+      // ── Campaigns (specs/013-winter-sale-wheel). Main group: what the admin acts on. ──
+      {
+        resource: { model: getModelByName("CampaignClaim"), client: prisma },
+        options: {
+          navigation: NAV_MAIN,
+          sort: { sortBy: "is_grand_prize", direction: "desc" },
+          listProperties: ["owner", "status", "prize", "points", "game", "price", "profile_checked_at", "reason"],
+          showProperties: ["owner", "status", "prize", "points", "game", "steam_app_url", "price", "price_checked_at", "steam_url", "profile_checked_at", "profile_checked_note", "reason", "handled_at", "created_at"],
+          editProperties: ["reason", "profile_checked_note"],
+          filterProperties: ["status", "is_grand_prize"],
+          properties: {
+            owner: virtualText(),
+            prize: virtualText(),
+            points: { type: "number", isVisible: { list: true, show: true, edit: false, filter: false } },
+            game: virtualText(),
+            price: virtualText(),
+            status: { availableValues: CLAIM_STATUS_VALUES, isDisabled: true },
+            steam_app_url: { type: "string" },
+            steam_url: { type: "string" },
+            reason: { type: "textarea" },
+            profile_checked_note: { type: "textarea" },
+          },
+          actions: {
+            new: { isAccessible: false },
+            delete: { isAccessible: false },
+            bulkDelete: { isAccessible: false },
+            list: { after: withClaimColumns },
+            show: { after: withClaimColumns },
+            edit: {
+              before: async (request) => {
+                if (request.method === "post" && request.payload) {
+                  request.payload = Object.fromEntries(Object.entries(request.payload).filter(([k]) => CLAIM_EDITABLE.includes(k)));
+                }
+                return request;
+              },
+            },
+            checkAllPrices: {
+              actionType: "resource",
+              icon: "DollarSign",
+              component: false,
+              guard: "Проверить в Steam цену и название игры у всех открытых заявок? Это займёт до минуты.",
+              handler: async (request, response, context) => {
+                const { resource, currentAdmin, h } = context;
+                let result;
+                try {
+                  result = await campaignActions.checkAllPrices({ admin: currentAdmin?.email ?? "admin" });
+                } catch (err) {
+                  console.error("[Admin] Bulk price check failed:", err);
+                  result = { ok: false, message: "Не удалось проверить цены — подробности в логах сервера" };
+                }
+                return {
+                  // A changing query string makes AdminJS refetch the list with the new prices.
+                  redirectUrl: `${h.resourceUrl({ resourceId: resource._decorated?.id() || resource.id() })}?checked=${Date.now()}`,
+                  notice: { message: result.message, type: result.ok ? "success" : "error" },
+                };
+              },
+            },
+            checkPrice: campaignRecordAction({
+              label: "Проверить цену",
+              icon: "DollarSign",
+              run: campaignActions.checkPrice,
+              isVisible: (p) => isActiveClaim(p) && !!p.steam_app_id,
+            }),
+            profileChecked: campaignRecordAction({
+              label: "Профиль проверен",
+              icon: "Check",
+              run: campaignActions.markProfileChecked,
+              isVisible: (p) => isActiveClaim(p) && !p.profile_checked_at,
+            }),
+            deliver: campaignRecordAction({
+              label: "Вручено",
+              icon: "Gift",
+              run: campaignActions.deliver,
+              guard: "Подарок действительно отправлен в Steam?",
+              isVisible: (p) => p.status === "locked" && !!p.steam_app_id,
+            }),
+            sendBack: campaignRecordAction({
+              label: "Вернуть на перевыбор",
+              icon: "CornerUpLeft",
+              run: campaignActions.sendBack,
+              component: Components.SendBackForm,
+              isVisible: (p) => p.status === "open" || p.status === "locked",
+            }),
+            handOverGrandPrize: campaignRecordAction({
+              label: "Передать главный приз следующему",
+              icon: "ArrowRight",
+              run: campaignActions.handOverGrandPrize,
+              guard: "Передать главный приз следующему по рейтингу?",
+              isVisible: (p) => isActiveClaim(p) && isTrue(p.is_grand_prize),
+            }),
+          },
+        },
+      },
+      {
+        resource: { model: getModelByName("SteamLinkChangeRequest"), client: prisma },
+        options: {
+          navigation: NAV_MAIN,
+          sort: { sortBy: "created_at", direction: "desc" },
+          listProperties: ["owner", "status", "old_url", "new_url", "created_at"],
+          filterProperties: ["status"],
+          properties: {
+            owner: virtualText(),
+            status: { availableValues: [{ value: "pending", label: "Ждёт решения" }, { value: "approved", label: "Одобрен" }, { value: "rejected", label: "Отклонён" }, { value: "withdrawn", label: "Отозван пользователем" }] },
+          },
+          actions: {
+            ...READ_ONLY_ACTIONS,
+            list: { after: withUsernames },
+            show: { after: withUsernames },
+            approve: campaignRecordAction({ label: "Одобрить", icon: "Check", idKey: "requestId", run: campaignActions.approveSteamChange }),
+            reject: campaignRecordAction({ label: "Отклонить", icon: "X", idKey: "requestId", run: campaignActions.rejectSteamChange }),
+          },
+        },
+      },
+      {
+        resource: { model: getModelByName("CampaignFlag"), client: prisma },
+        options: {
+          navigation: NAV_MAIN,
+          sort: { sortBy: "created_at", direction: "desc" },
+          listProperties: ["players", "status", "created_at"],
+          showProperties: ["explanation", "players", "status", "created_at"],
+          filterProperties: ["status"],
+          properties: {
+            players: virtualText(),
+            explanation: virtualText(false),
+            status: { availableValues: [{ value: "open", label: "Ждёт проверки" }, { value: "resolved", label: "Проверено" }] },
+          },
+          actions: {
+            ...READ_ONLY_ACTIONS,
+            list: { after: withUsernames },
+            show: { after: withUsernames },
+            resolve: campaignRecordAction({
+              label: "Проверено — всё в порядке",
+              icon: "Check",
+              idKey: "flagId",
+              run: campaignActions.resolveFlag,
+              isVisible: (p) => p.status === "open",
+            }),
+          },
+        },
+      },
+
+      // ── Settings and logs: rarely needed, kept out of the main group. ──
+      {
+        resource: { model: getModelByName("Campaign"), client: prisma },
+        options: {
+          navigation: NAV_DATA,
+          properties: { id: { isDisabled: true }, locked_at: { isDisabled: true }, closed_at: { isDisabled: true }, created_at: { isDisabled: true } },
+          actions: frozenCampaignSettings("Campaign"),
+        },
+      },
+      {
+        resource: { model: getModelByName("CampaignOutcome"), client: prisma },
+        options: {
+          navigation: NAV_DATA,
+          sort: { sortBy: "position", direction: "asc" },
+          actions: frozenCampaignSettings("CampaignOutcome"),
+        },
+      },
+      {
+        resource: { model: getModelByName("CampaignTier"), client: prisma },
+        options: {
+          navigation: NAV_DATA,
+          sort: { sortBy: "threshold", direction: "asc" },
+          actions: frozenCampaignSettings("CampaignTier"),
+        },
+      },
+      ...["CampaignPlay", "CampaignParticipant", "CampaignAuditLog", "CampaignMailLog"].map((name) => ({
+        resource: { model: getModelByName(name), client: prisma },
+        options: {
+          navigation: NAV_DATA,
+          sort: { sortBy: name === "CampaignParticipant" ? "first_play_at" : name === "CampaignMailLog" ? "sent_at" : "created_at", direction: "desc" },
+          ...(name === "CampaignPlay" || name === "CampaignParticipant"
+            ? { properties: { owner: virtualText() }, listProperties: ["owner", ...(name === "CampaignPlay" ? ["day", "points", "created_at"] : ["steam_url", "first_play_at"])] }
+            : {}),
+          actions: name === "CampaignPlay" || name === "CampaignParticipant"
+            ? { ...READ_ONLY_ACTIONS, list: { after: withUsernames }, show: { after: withUsernames } }
+            : READ_ONLY_ACTIONS,
+        },
+      })),
+
     ],
+    pages: {
+      campaigns: {
+        label: "Кампании — обзор",
+        icon: "Gift",
+        component: Components.CampaignOverview,
+        handler: async () => {
+          try {
+            return await campaignActions.campaignOverview();
+          } catch (err) {
+            console.error("[Admin] Wheel overview failed:", err);
+            return { error: "Не удалось загрузить обзор — подробности в логах сервера" };
+          }
+        },
+      },
+    },
     componentLoader,
+    locale: {
+      language: "en",
+      availableLanguages: ["en"],
+      translations: {
+        en: {
+          labels: {
+            CampaignClaim: "Заявки на подарки",
+            SteamLinkChangeRequest: "Запросы смены Steam",
+            CampaignFlag: "Подозрение на мультиаккаунты",
+            Campaign: "Кампании",
+            CampaignOutcome: "Сектора колеса",
+            CampaignTier: "Уровни подарков",
+            CampaignPlay: "Вращения",
+            CampaignParticipant: "Участники",
+            CampaignAuditLog: "Журнал действий",
+            CampaignMailLog: "Журнал писем",
+          },
+          pages: { campaigns: "Обзор колеса" },
+          resources: {
+            CampaignClaim: {
+              properties: {
+                owner: "Игрок", status: "Статус", prize: "Приз", points: "Очки", game: "Игра", price: "Цена (EUR)",
+                steam_app_url: "Ссылка на игру", steam_url: "Профиль Steam получателя", price_checked_at: "Цена проверена",
+                profile_checked_at: "Профиль проверен", profile_checked_note: "Заметка о проверке", reason: "Причина перевыбора",
+                handled_at: "Последнее действие", created_at: "Создана", is_grand_prize: "Главный приз",
+              },
+              actions: {
+                checkAllPrices: "Проверить цены у всех", checkPrice: "Проверить цену", profileChecked: "Профиль проверен",
+                deliver: "Вручено", sendBack: "Вернуть на перевыбор", handOverGrandPrize: "Передать главный приз следующему",
+                edit: "Изменить заметку",
+              },
+            },
+            SteamLinkChangeRequest: {
+              properties: { owner: "Игрок", status: "Статус", old_url: "Было", new_url: "Стало", created_at: "Создан" },
+              actions: { approve: "Одобрить", reject: "Отклонить" },
+            },
+            CampaignFlag: {
+              properties: { players: "Аккаунты", explanation: "Что это значит", status: "Статус", created_at: "Создан" },
+              actions: { resolve: "Проверено — всё в порядке" },
+            },
+            Campaign: {
+              properties: { plays_per_day: "Вращений в день", claims_per_user: "Подарков на игрока", accounts_per_steam: "Аккаунтов на один Steam" },
+            },
+            CampaignPlay: { properties: { owner: "Игрок", day: "День (МСК)", points: "Очки", created_at: "Время" } },
+            CampaignParticipant: { properties: { owner: "Игрок", steam_url: "Профиль Steam", first_play_at: "Первое вращение" } },
+          },
+        },
+      },
+    },
     dashboard: {
       component: Components.Dashboard,
       handler: async (request) => {
@@ -507,9 +906,15 @@ export async function setupAdmin() {
             users: toTimeline(usersTimeline),
           },
           topCreators: topCreators.map((r) => ({ name: r.name, count: Number(r.count) })),
+          campaign: await campaignActions.campaignOverview().catch((err) => {
+            console.error("[Admin] Campaign summary for dashboard failed:", err);
+            return null;
+          }),
         };
       },
     },
+    // Served by app.js; see admin-theme.css for why.
+    assets: { styles: [`/admin/${THEME_CSS}`] },
     branding: {
       companyName: "Вопли — Админ-панель",
       softwareBrothers: false,
@@ -543,5 +948,5 @@ export async function setupAdmin() {
     }
   );
 
-  return { admin, adminRouter };
+  return { admin, adminRouter, themeCss: { path: `/admin/${THEME_CSS}`, file: join(__dirname, "admin-theme.css") } };
 }

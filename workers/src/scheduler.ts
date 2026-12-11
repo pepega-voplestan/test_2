@@ -5,6 +5,7 @@ import {
   mediaReclaimQueue,
   imageVariantExpiryQueue,
   videoExpiryQueue,
+  campaignTickQueue,
 } from "./queues.js";
 
 export async function registerScheduledJobs(): Promise<void> {
@@ -53,6 +54,14 @@ export async function registerScheduledJobs(): Promise<void> {
   await videoExpiryQueue.upsertJobScheduler(
     "daily-video-expiry",
     { pattern: "30 4 * * *" },
+    { name: "run", data: {} }
+  );
+
+  // Winter Sale Wheel — every 5 minutes. Each run does only what is due (lock, close,
+  // scheduled admin mails) and is idempotent, so a missed run catches up on the next.
+  await campaignTickQueue.upsertJobScheduler(
+    "campaign-tick",
+    { pattern: "*/5 * * * *" },
     { name: "run", data: {} }
   );
 

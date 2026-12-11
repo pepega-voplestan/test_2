@@ -3,6 +3,8 @@ import Header from './components/Header';
 import ShoutFeed, { FEED_SCROLL_STORAGE_KEY } from './components/ShoutFeed';
 import ProfilePage, { PROFILE_SCROLL_STORAGE_KEY } from './components/ProfilePage';
 import ShoutPage from './components/ShoutPage';
+import WheelPage from './components/WheelPage';
+import JackpotToast from './components/JackpotToast';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { SSEProvider } from './context/SSEContext';
@@ -13,6 +15,7 @@ import { CommentFeedProvider } from './context/CommentFeedContext';
 import AuthModal from './components/AuthModal';
 import CommentFeedPanel from './components/CommentFeedPanel';
 import { useRoute, navigateTo } from './hooks/useRoute';
+import WinterBackdrop from './components/WinterBackdrop';
 
 const App: React.FC = () => {
   const route = useRoute();
@@ -49,6 +52,8 @@ const App: React.FC = () => {
     return () => document.removeEventListener('click', handleClick);
   }, []);
 
+  const showBackdrop = route.page === 'feed' || route.page === 'wheel';
+
   return (
     <ThemeProvider>
       <AuthProvider>
@@ -57,7 +62,9 @@ const App: React.FC = () => {
         <IgnoredUsersProvider>
         <CommentFeedProvider>
         <NotificationsProvider>
-          <div className="min-h-screen font-sans bg-th-page transition-colors">
+          {/* The backdrop sits at z-index -1, under this wrapper; body paints the same page colour. */}
+          <div className={`min-h-screen font-sans transition-colors ${showBackdrop ? '' : 'bg-th-page'}`}>
+            {showBackdrop && <WinterBackdrop />}
             <Header />
 
             <main className="flex justify-center max-w-[1200px] mx-auto px-4 pb-20 pt-6 gap-8">
@@ -66,6 +73,8 @@ const App: React.FC = () => {
                   <ProfilePage userId={route.userId} />
                 ) : route.page === 'shout' ? (
                   <ShoutPage shoutId={route.shoutId} focusCommentId={route.commentId} />
+                ) : route.page === 'wheel' ? (
+                  <WheelPage />
                 ) : (
                   <ShoutFeed />
                 )}
@@ -74,6 +83,7 @@ const App: React.FC = () => {
 
             <CommentFeedPanel />
             <AuthModal />
+            <JackpotToast />
           </div>
         </NotificationsProvider>
         </CommentFeedProvider>

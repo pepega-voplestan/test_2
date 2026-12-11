@@ -28,7 +28,7 @@ TypeScript + BullMQ + Redis. Separate Docker container, connects to same Postgre
 workers/src/
 ├── index.ts        # Starts workers, scheduler, Bull Board on port 3001
 ├── db.ts, redis.ts, queues.ts, scheduler.ts
-├── helpers/        # reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts
+├── helpers/        # reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts, campaign-mail.ts (Resend admin alerts)
 ├── scripts/
 │   └── preview-expiry.ts   # dry-run entry point for both retention sweeps
 └── jobs/
@@ -37,21 +37,25 @@ workers/src/
     ├── original-downgrade.ts
     ├── media-reclaim.ts
     ├── image-variant-expiry.ts
-    └── video-expiry.ts
+    ├── video-expiry.ts
+    └── campaign-tick.ts
 ```
 
 | Job | Schedule | Action |
 |-----|----------|--------|
 | `notification-cleanup` | 00:00 UTC daily | Hard-delete notifications older than 14 days |
-| `db-backup` | 02:00 UTC daily | PostgreSQL dump backup, keep last 7 |
+| `db-backup` | 02:00 UTC daily | ⚠️ **Broken** — still runs SQLite `VACUUM INTO` (writes `app-<ts>.db` to `BACKUP_DIR`, prunes to `KEEP_BACKUPS`, default 7), which PostgreSQL rejects; produces no backup. See Known Tech Debt |
 | `original-downgrade` | hourly, on the hour | Downgrade original-quality JPG/PNG past their 24h window |
-| `media-reclaim` | 03:00 UTC daily | Reclaim files for media no display surface can reach (currently: never-published uploads past `MEDIA_UNPUBLISHED_GRACE_DAYS`) |
+| `media-reclaim` | 03:00 UTC daily | Reclaim files for media no display surface can reach — never-published uploads and media referenced only by user-deleted content, each past its grace period (see below) |
 | `image-variant-expiry` | 04:00 UTC daily | Remove `1600.webp` for still images older than 7 days |
 | `video-expiry` | 04:30 UTC daily | Remove `original.mp4` older than 30 days |
+| `campaign-tick` | every 5 min | Campaign housekeeping (the Winter Sale Wheel), due-driven and idempotent: lock tiers at `lock_at` + 2 min (claims, grand prize, pick-a-game notices), forfeit undelivered claims at sale end, scheduled admin emails (daily digest 10:00 MSK, lock/deadline/3-hours-left) deduped via `campaign_mail_log`, same-minute spin flags. A step failing after 3 attempts sends one alert |
+
+Workers now depend on `resend` and read `RESEND_API_KEY`, `EMAIL_FROM`, `CAMPAIGN_ALERT_EMAIL`, `SITE_URL` (wired in all three compose files).
 
 ### Original-quality downgrade sweep
 
-`original-downgrade` finds `media` rows (`media_type=image`) whose `media_meta.orig` is set and `converted !== true`, and whose `uploaded_at` is older than `ORIGINAL_QUALITY_WINDOW_HOURS` (24h). For each, it flips `media_meta.converted=true`, removes the `orig` key, and `unlink`s the `original.<ext>` file to reclaim storage — the 320/960/1600 WebP variants already exist from upload, so **no image processing (no Sharp) runs in the worker**. The DB flag is flipped before the unlink, so a crash can only leave a harmless stray file (skipped next run), never a missing image; the original is never removed unless `1600.webp` is confirmed present. State lives in Postgres, so the sweep is restart-safe.
+`original-downgrade` finds `media` rows (`media_type=image`) whose `media_meta.orig` is set and `converted !== true`, and whose `uploaded_at` is older than `ORIGINAL_QUALITY_WINDOW_HOURS` (24h). For each, it flips `media_meta.converted=true`, removes the `orig` key, and `unlink`s the `original.<ext>` file to reclaim storage — the WebP variants (960/1600 for a still image) already exist from upload, so **no image processing (no Sharp) runs in the worker**. The DB flag is flipped before the unlink, so a crash can only leave a harmless stray file (skipped next run), never a missing image; the original is never removed unless `1600.webp` is confirmed present. State lives in Postgres, so the sweep is restart-safe.
 
 Soft-deleted owners do **not** exempt an item from the sweep. The job checks whether a live (`is_deleted=0`) shout or comment still references the media, but that check only decides which counter the result lands in (`skipped` vs `converted`) — an orphaned item is still finalized: flag flipped, original unlinked. This is deliberate, so every asset reaches a terminal state instead of being rescanned every hour forever. The WebP variants and all DB rows are left in place either way; reclaiming those is the subject of `specs/008-reclaim-unused-media/`.
 
@@ -169,7 +173,7 @@ Which variant is dead flips with the media kind, and **inverting the rule delete
 
 `960.webp` is reachable for every kind, is never removed, and must be present and non-empty before anything else is deleted — the nginx fallback in `media-nginx.conf` degrades a missing variant to it instead of 404ing, which is what keeps already-cached pages from breaking.
 
-The script **reads** the database and never writes it, so it cannot lose an update against `original-downgrade`. Its idempotency comes from the disk instead: a variant already gone is not a candidate on the next run. Deliberately not a scheduled job — uploads no longer produce the dead variant, so a permanent sweep would walk the whole volume forever to find nothing.
+Uploads no longer produce the dead variants; any pre-008 backlog was handled by the removed script above, and `media-reclaim` covers unreachable media going forward.
 
 Jobs registered idempotently via `upsertJobScheduler` (safe on restart). Dev container uses `tsx watch` with source mount for hot-reload.
 
@@ -198,6 +202,6 @@ Makefile shortcuts: `make backup`, `make backup-upload`, `make backup-no-media`,
 - No React error boundaries
 - Tailwind loaded via CDN (not bundled)
 - `scripts/backup.sh`'s database-backup step is dead code (targets removed SQLite files) — see Backup & Restore above
+- The `db-backup` worker job is broken the same way: it issues SQLite `VACUUM INTO` against PostgreSQL, so the nightly 02:00 run fails and no worker-side database backup exists
 - Planned notification types `shout_like`/`comment_like` not yet implemented
-- `components/` directory has no test files (contexts + hooks are covered)
-- `workers/` has a Vitest suite (`workers/tests/`) covering `original-downgrade`, `media-reclaim`, and the reclaim helpers; `notification-cleanup` and `db-backup` are still untested. Run via `make test-workers`, included in `make test-all`, and run in CI alongside lint.
+- `workers/` has a Vitest suite (`workers/tests/`) covering `original-downgrade`, `media-reclaim`, `image-variant-expiry`, `video-expiry`, `campaign-tick`, and the reclaim/media-refs helpers; `notification-cleanup` and `db-backup` are still untested. Run via `make test-workers`, included in `make test-all`, and run in CI alongside lint.

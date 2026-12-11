@@ -31,7 +31,14 @@ function formatRelativeTime(isoTimestamp: string): string {
   return new Date(isoTimestamp).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 }
 
+const WHEEL_TEXT: Record<string, string> = {
+  campaign_claim_delivered: 'Ваш подарок из «Зимнего колеса» отправлен в Steam',
+  campaign_claim_sent_back: 'Выберите другую игру для подарка — причина на странице колеса',
+  campaign_claim_pick_game: 'Выберите игру для подарка — срок указан на странице колеса',
+};
+
 function notificationText(n: Notification): string {
+  if (WHEEL_TEXT[n.type]) return WHEEL_TEXT[n.type];
   const name = n.actor.name;
   if (n.type === 'reply') return `${name} ответил на вашу запись`;
   if (n.commentId) return `${name} упомянул вас в комментарии`;
@@ -47,6 +54,13 @@ const MARK_READ_DELAY_MS = 800;
 
 const NotificationItem: React.FC<NotificationItemProps> = ({ notification: n, onClose }) => {
   const { markAsRead } = useNotifications();
+  const href = n.type in WHEEL_TEXT
+    ? '/wheel'
+    : n.shoutId
+      ? n.commentId
+        ? `/shout/${n.shoutId}?comment=${n.commentId}`
+        : `/shout/${n.shoutId}`
+      : '/';
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function handleMouseEnter() {
@@ -71,20 +85,9 @@ const NotificationItem: React.FC<NotificationItemProps> = ({ notification: n, on
     // click and navigateTo() a second time, double-pushing history — Назад
     // would then need two clicks (the first just pops the duplicate entry).
     e.stopPropagation();
-    if (n.shoutId) {
-      const path = n.commentId
-        ? `/shout/${n.shoutId}?comment=${n.commentId}`
-        : `/shout/${n.shoutId}`;
-      navigateTo(path);
-    }
+    if (href !== '/') navigateTo(href);
     onClose();
   }
-
-  const href = n.shoutId
-    ? n.commentId
-      ? `/shout/${n.shoutId}?comment=${n.commentId}`
-      : `/shout/${n.shoutId}`
-    : '/';
 
   return (
     <a

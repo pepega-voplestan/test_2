@@ -84,8 +84,8 @@ export const SOCIAL_PLATFORMS = {
         const match = url.pathname.match(/^\/([^/]+)\/?$/);
         try { return decodeURIComponent(match[1]); } catch { return match[1]; }
       }
-      const segments = url.pathname.split("/").filter(Boolean);
-      return segments[segments.length - 1] || url.hostname;
+      const outcomes = url.pathname.split("/").filter(Boolean);
+      return outcomes[outcomes.length - 1] || url.hostname;
     },
   },
 
@@ -110,8 +110,8 @@ export const SOCIAL_PLATFORMS = {
     extractDisplay(url) {
       const match = url.pathname.match(/\/profile\/([^/]+)\/?$/i);
       if (match) return decodeURIComponent(match[1]);
-      const segments = url.pathname.split("/").filter(Boolean);
-      return segments[segments.length - 1] || "Xbox";
+      const outcomes = url.pathname.split("/").filter(Boolean);
+      return outcomes[outcomes.length - 1] || "Xbox";
     },
   },
 

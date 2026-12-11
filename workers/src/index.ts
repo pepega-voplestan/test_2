@@ -10,6 +10,7 @@ import {
   mediaReclaimQueue,
   imageVariantExpiryQueue,
   videoExpiryQueue,
+  campaignTickQueue,
 } from "./queues.js";
 import { registerScheduledJobs } from "./scheduler.js";
 import { createNotificationCleanupWorker } from "./jobs/notification-cleanup.js";
@@ -18,6 +19,7 @@ import { createOriginalDowngradeWorker } from "./jobs/original-downgrade.js";
 import { createMediaReclaimWorker } from "./jobs/media-reclaim.js";
 import { createImageVariantExpiryWorker } from "./jobs/image-variant-expiry.js";
 import { createVideoExpiryWorker } from "./jobs/video-expiry.js";
+import { createCampaignTickWorker } from "./jobs/campaign-tick.js";
 import { prisma } from "./db.js";
 
 const PORT = Number(process.env.WORKERS_PORT ?? 3001);
@@ -32,6 +34,7 @@ async function main() {
     createMediaReclaimWorker(),
     createImageVariantExpiryWorker(),
     createVideoExpiryWorker(),
+    createCampaignTickWorker(),
   ];
 
   // Register repeatable schedules (upsert — safe to run on every startup)
@@ -49,6 +52,7 @@ async function main() {
       new BullMQAdapter(mediaReclaimQueue),
       new BullMQAdapter(imageVariantExpiryQueue),
       new BullMQAdapter(videoExpiryQueue),
+      new BullMQAdapter(campaignTickQueue),
     ],
     serverAdapter,
   });

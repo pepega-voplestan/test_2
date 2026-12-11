@@ -15,7 +15,8 @@ if (typeof window !== "undefined" && "scrollRestoration" in window.history) {
 type Route =
   | { page: "feed" }
   | { page: "profile"; userId: string }
-  | { page: "shout"; shoutId: string; commentId?: string };
+  | { page: "shout"; shoutId: string; commentId?: string }
+  | { page: "wheel" };
 
 function parsePath(): Route {
   const path = window.location.pathname;
@@ -34,6 +35,8 @@ function parsePath(): Route {
     if (commentId) route.commentId = commentId;
     return route;
   }
+
+  if (path === "/wheel") return { page: "wheel" };
 
   return { page: "feed" };
 }

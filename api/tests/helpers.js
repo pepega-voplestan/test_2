@@ -4,10 +4,13 @@
 import { vi } from "vitest";
 import supertest from "supertest";
 import { PrismaClient } from "@prisma/client";
+import { SYSTEM_USER_ID } from "../src/helpers/system-user.js";
 
 // Mock email module before any app imports
 vi.mock("../src/email.js", () => ({
   sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
+  sendCampaignAdminAlert: vi.fn().mockResolvedValue(true),
+  sendCampaignUserEmail: vi.fn().mockResolvedValue(true),
 }));
 
 // Mock SSE module to avoid heartbeat intervals leaking into tests
@@ -78,6 +81,14 @@ export async function authenticatedAgent(user) {
 
 /** Table names in dependency-safe deletion order */
 const TABLES = [
+  // Wheel rows reference users with RESTRICT; the seeded event, outcomes and tiers are kept.
+  "campaignClaim",
+  "steamLinkChangeRequest",
+  "campaignPlay",
+  "campaignParticipant",
+  "campaignFlag",
+  "campaignAuditLog",
+  "campaignMailLog",
   "pollVote",
   "pollOption",
   "poll",
@@ -105,7 +116,8 @@ const TABLES = [
 export async function cleanDb() {
   const prisma = getTestPrisma();
   for (const table of TABLES) {
-    await prisma[table].deleteMany();
+    // The system account comes from a migration, like the seeded campaign, and must survive.
+    await prisma[table].deleteMany(table === "user" ? { where: { id: { not: SYSTEM_USER_ID } } } : undefined);
   }
 }
 

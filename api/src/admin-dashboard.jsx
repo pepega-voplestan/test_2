@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { ApiClient } from "adminjs";
 import { Box, H2, H4, Text, Button, Icon } from "@adminjs/design-system";
+import CampaignSummary from "./admin-campaign-summary";
 
 const api = new ApiClient();
 
@@ -146,6 +147,9 @@ const Dashboard = () => {
       </Box>
 
       {/* Summary cards */}
+      {/* Winter Sale Wheel: action items first — the things to act on today */}
+      <CampaignSummary data={stats.campaign} showLink />
+
       <Box flex mb="xl" flexWrap="wrap" style={{ gap: 16 }}>
         <StatCard label="Пользователи" value={stats.totals.users} icon="User" />
         <StatCard label="Вопли" value={stats.totals.shouts} icon="Document" />

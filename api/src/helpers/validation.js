@@ -228,3 +228,29 @@ export const commentsListSchema = z.object({
 
 export const GIF_FAVORITES_MAX = 500;
 export const USER_GIFS_MAX = 30;
+
+/* Winter Sale Wheel: a Steam store game page. The URL is canonicalised and never fetched. */
+const STEAM_STORE_HOST = "store.steampowered.com";
+const STEAM_APP_PATH = /^\/app\/(\d{1,10})(\/.*)?$/;
+
+export const campaignClaimSchema = z.object({
+  steamAppUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .transform((raw, ctx) => {
+      let url;
+      try {
+        url = new URL(raw);
+      } catch {
+        url = null;
+      }
+      const match = url?.protocol === "https:" && url.hostname === STEAM_STORE_HOST && url.pathname.match(STEAM_APP_PATH);
+      if (!match) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Нужна ссылка на страницу игры в магазине Steam" });
+        return z.NEVER;
+      }
+      const steamAppId = Number(match[1]);
+      return { steamAppId, steamAppUrl: `https://${STEAM_STORE_HOST}/app/${steamAppId}/` };
+    }),
+});

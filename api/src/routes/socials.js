@@ -5,6 +5,7 @@ import { requireAuth } from "../auth.js";
 import { asyncHandler } from "../helpers/common.js";
 import { createSocialSchema, updateSocialSchema, socialTypeSchema } from "../helpers/validation.js";
 import { validateSocialUrl, normalizeSocialUrl, resolveSocialDisplay, preprocessSocialInput, ensureProtocol } from "../helpers/socials.js";
+import { recordSteamChange } from "../helpers/campaign-steam-change.js";
 
 const router = Router();
 
@@ -79,6 +80,8 @@ router.post("/users/:id/socials", requireAuth, asyncHandler(async (req, res) => 
     },
   });
 
+  if (type === "steam") await recordSteamChange(prisma, userId, finalUrl);
+
   console.log(`[Socials] Added ${type} for user ${userId} (display_name: ${display})`);
   res.status(201).json({ social: { type, url: finalUrl, display_name: display } });
 }));
@@ -133,6 +136,8 @@ router.put("/users/:id/socials/:type", requireAuth, asyncHandler(async (req, res
     data: { url: finalUrl, display_name: display, updated_at: new Date() },
   });
 
+  if (type === "steam") await recordSteamChange(prisma, userId, finalUrl);
+
   console.log(`[Socials] Updated ${type} for user ${userId} (display_name: ${display})`);
   res.json({ social: { type, url: finalUrl, display_name: display } });
 }));
@@ -158,6 +163,8 @@ router.delete("/users/:id/socials/:type", requireAuth, asyncHandler(async (req, 
   }
 
   await prisma.social.delete({ where: { id: existing.id } });
+
+  if (type === "steam") await recordSteamChange(prisma, userId, null);
 
   console.log(`[Socials] Deleted ${type} for user ${userId}`);
   res.json({ ok: true });

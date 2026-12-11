@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
-import { cleanDb, disconnectDb, authenticatedAgent, request } from "../helpers.js";
+import { cleanDb, disconnectDb, authenticatedAgent, request, getTestPrisma } from "../helpers.js";
 import { createUser, createSocial } from "../fixtures/index.js";
 
 vi.mock("../../src/helpers/socials.js", async (importOriginal) => {
@@ -300,5 +300,73 @@ describe("Socials", () => {
       const res = await agent.delete(`/api/v1/users/${other.id}/socials/steam`);
       expect(res.status).toBe(403);
     });
+  });
+});
+
+describe("Socials — Steam link changes during the Winter Sale Wheel", () => {
+  let campaign;
+  const OLD = "https://steamcommunity.com/profiles/76561197960287930";
+  const NEW = "https://steamcommunity.com/profiles/76561197960287931";
+
+  beforeEach(async () => {
+    await cleanDb();
+    vi.clearAllMocks();
+    const { setCampaign } = await import("../fixtures/index.js");
+    campaign = await setCampaign("playing");
+  });
+
+  async function participant() {
+    const { createCampaignUser, createCampaignPlays } = await import("../fixtures/index.js");
+    const user = await createCampaignUser(campaign, { steamUrl: OLD, email: "p@test.local" });
+    await createCampaignPlays(campaign, user.id, [10], { participantSteamUrl: OLD });
+    return user;
+  }
+
+  it("changing the Steam link creates a pending request and keeps the gift target", async () => {
+    const { sendCampaignAdminAlert, sendCampaignUserEmail } = await import("../../src/email.js");
+    const user = await participant();
+    const res = await (await authenticatedAgent(user)).put(`/api/v1/users/${user.id}/socials/steam`).send({ url: NEW });
+    expect(res.status).toBe(200);
+
+    const prisma = getTestPrisma();
+    const requests = await prisma.steamLinkChangeRequest.findMany({ where: { user_id: user.id } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ status: "pending", old_url: OLD, new_url: NEW });
+    const p = await prisma.campaignParticipant.findFirst({ where: { user_id: user.id } });
+    expect(p.steam_url).toBe(OLD);
+    expect(sendCampaignAdminAlert).toHaveBeenCalledWith(expect.stringContaining("Запрос смены Steam"), expect.any(Array), expect.any(String));
+    expect(sendCampaignUserEmail).toHaveBeenCalledWith("p@test.local", "steam_changed", expect.any(Array));
+  });
+
+  it("deleting the Steam link is also a pending change, and the profile edit still succeeds", async () => {
+    const user = await participant();
+    const res = await (await authenticatedAgent(user)).delete(`/api/v1/users/${user.id}/socials/steam`);
+    expect(res.status).toBe(200);
+    const requests = await getTestPrisma().steamLinkChangeRequest.findMany({ where: { user_id: user.id } });
+    expect(requests).toMatchObject([{ new_url: null, status: "pending" }]);
+  });
+
+  it("changing back to the recorded link withdraws the pending request", async () => {
+    const user = await participant();
+    const agent = await authenticatedAgent(user);
+    await agent.put(`/api/v1/users/${user.id}/socials/steam`).send({ url: NEW });
+    await agent.put(`/api/v1/users/${user.id}/socials/steam`).send({ url: OLD });
+    const requests = await getTestPrisma().steamLinkChangeRequest.findMany({ where: { user_id: user.id } });
+    expect(requests).toMatchObject([{ new_url: NEW, status: "withdrawn" }]);
+  });
+
+  it("a non-participant's Steam change creates no request", async () => {
+    const user = await createUser();
+    await createSocial({ userId: user.id, type: "steam", url: OLD });
+    await (await authenticatedAgent(user)).put(`/api/v1/users/${user.id}/socials/steam`).send({ url: NEW });
+    expect(await getTestPrisma().steamLinkChangeRequest.count()).toBe(0);
+  });
+
+  it("the profile edit succeeds even when the mails fail", async () => {
+    const { sendCampaignAdminAlert } = await import("../../src/email.js");
+    sendCampaignAdminAlert.mockResolvedValueOnce(false);
+    const user = await participant();
+    const res = await (await authenticatedAgent(user)).put(`/api/v1/users/${user.id}/socials/steam`).send({ url: NEW });
+    expect(res.status).toBe(200);
   });
 });

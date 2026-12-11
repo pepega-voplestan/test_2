@@ -25,7 +25,8 @@ if (!isTest) {
     const adminLoginLimiter = rateLimit({ windowMs: 15 * 60_000, max: 10, message: "Too many login attempts" });
     app.use("/admin/login", adminLoginLimiter);
 
-    const { admin, adminRouter } = await setupAdmin();
+    const { admin, adminRouter, themeCss } = await setupAdmin();
+    app.get(themeCss.path, (_req, res) => res.sendFile(themeCss.file));
     app.use(admin.options.rootPath, adminRouter);
     console.log(`[API] Admin panel available at ${admin.options.rootPath}`);
   } catch (err) {
@@ -101,6 +102,10 @@ if (!isTest) {
   app.use("/api/v1/upload/media", uploadLimiter);
   app.use("/api/v1/gifs/upload", uploadLimiter);
   app.use("/api/v1/shouts", postLimiter);
+
+  const campaignLimiter = rateLimit({ windowMs: 10 * 60_000, max: 100, keyGenerator: perUserKey, message: { error: "Слишком много запросов. Подождите немного" } });
+  app.use("/api/v1/campaigns/:slug/play", campaignLimiter);
+  app.use("/api/v1/campaigns/:slug/claim", campaignLimiter);
 }
 
 // Swagger UI — dev only
