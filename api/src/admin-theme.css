@@ -1,0 +1,21 @@
+/*
+ * AdminJS keeps a record's action buttons on one non-shrinking row next to the title, so with
+ * several actions (or browser zoom) they overlap the title and run off the screen. Let the
+ * header wrap and the buttons flow onto further lines instead.
+ */
+.adminjs_ActionHeader > .adminjs_Box:last-child {
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+
+.adminjs_ActionHeader > .adminjs_Box:last-child > .adminjs_Box:last-child {
+  flex-shrink: 1 !important;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 0;
+}
+
+.adminjs_ActionHeader .adminjs_ButtonGroupItem {
+  margin-bottom: 8px;
+  white-space: nowrap;
+}

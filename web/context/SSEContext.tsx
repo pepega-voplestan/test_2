@@ -18,6 +18,7 @@ const ALL_EVENTS = [
   "poll_update",
   "pin_shout", "unpin_shout",
   "edit_shout", "edit_comment",
+  "campaign_jackpot",
 ];
 
 export function SSEProvider({ children }: { children: ReactNode }) {

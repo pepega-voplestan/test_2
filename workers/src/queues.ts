@@ -50,3 +50,13 @@ export const mediaReclaimQueue = new Queue("media-reclaim", {
     backoff: { type: "exponential", delay: 30000 },
   },
 });
+
+export const campaignTickQueue = new Queue("campaign-tick", {
+  connection: redisConnection,
+  defaultJobOptions: {
+    removeOnComplete: 100,
+    removeOnFail: 50,
+    attempts: 3,
+    backoff: { type: "exponential", delay: 30000 },
+  },
+});

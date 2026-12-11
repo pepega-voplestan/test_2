@@ -90,7 +90,7 @@ export function oversizedMessage(maxBytes = ORIGINAL_QUALITY_MAX_BYTES) {
 /**
  * Remove privacy-sensitive metadata from a JPEG at the marker level WITHOUT
  * re-encoding the image. Drops APP1 (EXIF/GPS + XMP) and APP13 (IPTC/Photoshop)
- * segments; the entropy-coded scan (SOS…EOI) is copied byte-for-byte, so pixel
+ * outcomes; the entropy-coded scan (SOS…EOI) is copied byte-for-byte, so pixel
  * data stays lossless. Returns the input unchanged if it is not a JPEG.
  */
 export function stripJpegMetadata(buf) {

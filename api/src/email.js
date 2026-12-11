@@ -79,3 +79,62 @@ export async function sendVerificationEmail(to, code, purpose) {
 
   console.log(`[Email] Sent ${purpose} code to ${to}`);
 }
+
+/* ───────────────────────── Winter Sale Wheel ───────────────────────── */
+
+const CAMPAIGN_ALERT_EMAIL = process.env.CAMPAIGN_ALERT_EMAIL;
+const SITE_URL = (process.env.SITE_URL || "").replace(/\/+$/, "");
+
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function campaignMailBody(heading, lines, link) {
+  const text = [...lines, ...(link ? ["", link] : [])].join("\n");
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #18181b; color: #e4e4e7; border-radius: 16px;">
+      <h2 style="margin: 0 0 16px; font-size: 18px; color: #fff;">${escapeHtml(heading)}</h2>
+      ${lines.map((l) => `<p style="margin: 0 0 8px; font-size: 14px; line-height: 1.5;">${escapeHtml(l)}</p>`).join("")}
+      ${link ? `<p style="margin: 16px 0 0;"><a href="${escapeHtml(link)}" style="color: #a5b4fc;">Открыть</a></p>` : ""}
+    </div>`;
+  return { text, html };
+}
+
+async function sendWheelMail(to, subject, heading, lines, link) {
+  try {
+    if (!resend || !to) {
+      console.log(`[Email] (not configured) Would send "${subject}" to ${to || "<no recipient>"}`);
+      return false;
+    }
+    const { text, html } = campaignMailBody(heading, lines, link);
+    const { error } = await resend.emails.send({ from: EMAIL_FROM, to, subject, text, html });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    // An email outage must never block a spin, a claim or an admin action (FR-041).
+    console.error(`[Email] Wheel mail "${subject}" failed:`, err?.message ?? err);
+    return false;
+  }
+}
+
+/**
+ * Admin alert to CAMPAIGN_ALERT_EMAIL. Never throws.
+ * @param {string} title - subject text after the «[Колесо]» prefix
+ * @param {string[]} lines - body lines (Russian)
+ * @param {string} [adminPath] - path under the site origin, e.g. /admin/resources/CampaignClaim/records/<id>/show
+ */
+export function sendCampaignAdminAlert(title, lines = [], adminPath) {
+  const link = adminPath ? `${SITE_URL}${adminPath}` : null;
+  return sendWheelMail(CAMPAIGN_ALERT_EMAIL, `[Колесо] ${title}`, title, lines, link);
+}
+
+const USER_SUBJECTS = {
+  claim_saved: "Вопли: подарок в «Зимнем колесе» сохранён",
+  steam_changed: "Вопли: изменена ссылка на Steam",
+};
+
+/** Email to a participant (only when they have an address). Never throws. */
+export function sendCampaignUserEmail(to, kind, lines = []) {
+  if (!to) return Promise.resolve(false);
+  const subject = USER_SUBJECTS[kind];
+  return sendWheelMail(to, subject, subject.replace(/^Вопли: /, ""), lines, SITE_URL ? `${SITE_URL}/wheel` : null);
+}

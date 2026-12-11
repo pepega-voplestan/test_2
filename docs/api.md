@@ -8,6 +8,9 @@ api/src/
 ├── app.js              # Express app factory: middleware, session, admin, swagger, routes
 ├── admin.js            # AdminJS panel setup + custom dashboard
 ├── admin-dashboard.jsx # Custom AdminJS dashboard: analytics, timelines, top creators
+├── admin-campaigns.jsx  # AdminJS page «Обзор колеса» (/admin/pages/campaigns): summary + stats + claims by status
+├── admin-campaign-summary.jsx # «Главное сейчас» section shared by the dashboard and the overview page
+├── admin-campaign-actions.js # Campaign admin actions (deliver, send back, price/profile check incl. bulk `checkAllPrices`, Steam-change approval, grand-prize hand-over), claim list columns (`decorateClaims`), overview/attention data; plain functions, audited
 ├── swagger.js          # OpenAPI 3.0.3 spec (dev only, blocked in prod)
 ├── db.js               # Prisma client
 ├── auth.js             # Password hashing, session auth utilities
@@ -21,18 +24,27 @@ api/src/
 │   ├── likes.js            # Shout and comment like toggles
 │   ├── users.js            # User profile + mentions autocomplete + email change
 │   ├── upload.js           # Media and avatar upload
+│   ├── gifs.js             # Giphy search/trending proxy, Giphy references, GIF favorites, personal GIF library
 │   ├── announcements.js    # Announcement read/write
 │   ├── notifications.js    # Notification fetch + mark-read
 │   ├── ignored-users.js    # Ignored users list, add, remove
 │   ├── polls.js            # Poll voting
 │   ├── search.js           # User + shout full-text search via pg_trgm; respects session NSFW/politics prefs
-│   └── socials.js          # Social links CRUD (14 platforms)
+│   ├── socials.js          # Social links CRUD (14 platforms); Steam changes by campaign participants create a SteamLinkChangeRequest
+│   └── campaigns.js        # Campaigns (feature 013, the Winter Sale Wheel): shared data, personal state, play, claim
 └── helpers/
+    ├── attachments.js      # Sole writer of ShoutMedia/CommentMedia: gallery cap + exclusivity enforcement
     ├── common.js           # asyncHandler, utcTimestamp, buildCommentQuote (reply-quote DTO, shared by feed + comment routes)
     ├── feed.js             # enrichFeed: joins users/media/likes/polls onto rows; enrichComments: shared comment DTO; buildShoutSummary: parent-shout context sent with a comment
     ├── media.js            # Sharp processing, GIF handling, avatar generation
     ├── mentions.js         # extractMentionedUserIds, buildSnippet
     ├── socials.js          # Platform validation, URL normalization, display extraction
+    ├── campaigns.js        # Moscow day, weighted outcome pick (crypto.randomInt), points/rank, 30s leaderboard cache, active-campaign lookup
+    ├── campaign-eligibility.js # Eligibility rules, checked on every play/claim/page load
+    ├── campaign-claims.js  # Claim state machine — the single authority for status changes
+    ├── campaign-audit.js, campaign-steam-change.js # Audit log writer; Steam-link change requests
+    ├── steam-key.js        # steamID64 resolution (one participant per Steam account)
+    ├── steam-price.js      # EUR price lookup by numeric app id (cc=de); never fetches user URLs
     └── validation.js       # Zod schemas shared across routes
 ```
 
@@ -52,12 +64,22 @@ All prefixed `/api/v1/`. Auth = session cookie required. Full spec at `/api/docs
 | GET | `/search` | — | `q`, `type=shouts\|users`, `userId?`, `limit`, `offset`; NSFW/politics filtered by session prefs (guests default both off); frontend hides from unauthenticated users |
 | PUT | `/shouts/:id` | Yes | Edit shout content (author only, within 60s of creation; `EDIT_WINDOW_MS`) |
 | PUT | `/comments/:id` | Yes | Edit comment content (author only, within 60s of creation; `EDIT_WINDOW_MS`) |
-| POST | `/upload/media` | Yes | ≤`ORIGINAL_QUALITY_MAX_BYTES` (10MB) JPG/PNG/WebP/GIF/MP4; images generate 320/960/1600px WebP. JPG/PNG also keep a lossless, metadata-stripped `original.<ext>` served at full size for 24h (see Original-Quality Uploads) |
+| POST | `/upload/media` | Yes | ≤`ORIGINAL_QUALITY_MAX_BYTES` (10MB) JPG/PNG/WebP/GIF/MP4; 403 if `is_media_allowed=false`. Still images generate 960/1600px WebP, animated GIFs 320/960 (they play from `original.gif`). JPG/PNG also keep a lossless, metadata-stripped `original.<ext>` served at full size for 24h (see Original-Quality Uploads) |
+| GET | `/gifs/search`, `/gifs/trending` | Yes | Giphy proxy (`GIPHY_API_KEY`); in-memory cache 1 min / 5 min |
+| POST | `/gifs/reference` | Yes | Create a `media_type=giphy` Media row for a Giphy GIF → `{ mediaId }` |
+| GET/POST/DELETE | `/gifs/favorites`, `/gifs/favorites/:giphyId` | Yes | Giphy favorites (max `GIF_FAVORITES_MAX` = 500) |
+| GET/POST/DELETE | `/gifs/my`, `/gifs/upload`, `/gifs/my/:id` | Yes | Personal GIF library (max `USER_GIFS_MAX` = 30 active, ≤10MB, 403 if `is_media_allowed=false`); delete is a soft-delete |
 | POST | `/upload/avatar` | Yes | ≤2MB; generates 64/128/256px square WebP |
 | GET | `/notifications` | Yes | Cursor-paginated (14-day window, default 20, max 50); `cursor` = ISO timestamp |
 | PATCH | `/notifications/read-batch` | Yes | Mark batch as read (max 50 ids) |
 | POST | `/users/:id/ignore` | Yes | Ignore user (max 3 total) |
 | POST | `/polls/:pollId/vote` | Yes | `{ optionIds: string[] }` — one-time, 400 on re-vote |
+| GET | `/campaigns/current` | Yes | Shared data of the campaign the site shows (upcoming ≤14 days, running, or closed <14 days ago) or `{ campaign: null }`: mechanic, phase, dates, outcomes with `chancePercent` (raw weights never sent), tiers, grand-prize cap |
+| GET | `/campaigns/:slug` | Yes | Same shared data for one campaign; 404 `not_found` for an unknown slug |
+| GET | `/campaigns/:slug/leaderboard` | Yes | Top 10 by points (username + points, banned excluded), 30s cache |
+| GET | `/campaigns/:slug/me` | Yes | Personal state only: eligibility, total points, `playedToday`/`nextPlayAt`, current/next tier, rank, Steam target, pending Steam change, claim. No per-play history |
+| POST | `/campaigns/:slug/play` | Yes | Up to `plays_per_day` plays per Moscow day; server-decided, committed before responding. 403 `not_eligible`/`steam_account_taken`, 409 `already_played`, 423 `window_closed`. Rate-limited per user. No IP is read or stored |
+| PUT | `/campaigns/:slug/claim` | Yes | `{ steamAppUrl }` — Steam store game page, canonicalised; the URL itself is never fetched. Edits the player's latest claim while editable, else opens a new one if `claims_per_user` allows. A changed game clears the stored name/price and refetches them in the background (Steam `appdetails` by numeric id). 400 `invalid_store_url`, 409 `no_tier`, 423 `deadline_passed` |
 
 ## Admin Panel
 
@@ -73,8 +95,9 @@ Generate htpasswd: `docker run --rm httpd:alpine htpasswd -nbB admin_username YO
 | Медиа (Media) | Read-only |
 | Объявления (Announcements) | Create (auto-soft-deletes previous), soft-delete |
 | Настройки (Settings) | Edit key-value settings (e.g. `registration_open`) |
+| Зимнее колесо (Campaigns) | Two sidebar groups. **«Зимнее колесо»** — what the admin acts on: «Заявки на подарки» (claims), «Запросы смены Steam» (approve/reject), «Подозрение на мультиаккаунты» (timing flags; each shows a «Что это значит» explanation; resolve with «Проверено — всё в порядке»). **«Зимнее колесо — данные»** — campaigns (including the three per-event limits, validated as integers ≥ 1), outcomes, tiers (editable only before the start, audited), plus read-only plays, participants, audit and mail logs. The claims list shows readable Russian columns built by `decorateClaims` in `admin-campaign-actions.js`: Игрок (username, «(Заблокирован)» if banned), Статус, Приз, Очки, Игра (Steam name), Цена (EUR, marked «выше лимита!» over the cap), Профиль проверен, Причина. Resource action «Проверить цены у всех» (`checkAllPrices`) checks every non-final claim with a game, one Steam request per app id, filling the price and `steam_app_name`. Record actions, each shown only when it applies to the claim's status: «Проверить цену», «Профиль проверен», «Вручено», «Вернуть на перевыбор» (open or locked claims, any time before the claim is final; opens a form in `admin-send-back.jsx` for the reason shown to the player; status becomes «Ждёт новую игру», and the re-pick returns the claim to open or, after the lock, locked), «Передать главный приз следующему». Action buttons wrap at any zoom via `admin-theme.css`, served at `/admin/theme.css`. Claim `reason` and `profile_checked_note` are the only editable claim fields. Labels come from the AdminJS `locale.translations` in `admin.js` |
 
-**Custom dashboard**: analytics with 1/7/30/90/all-time filters — key metrics, top creators bar chart, timeline charts for shouts/comments/likes/registrations.
+**Custom dashboard**: opens with the campaign «Главное сейчас» section (`admin-campaign-summary.jsx`, hidden when no campaign exists): gifts to send (with € total), players without a game, unchecked and over-limit prices, Steam profile checks, pending Steam changes, open flags (red tile = action needed, green = nothing to do), deadlines with countdowns, top 5. The same section heads the overview page «Обзор колеса» (`/admin/pages/campaigns`). Below: analytics with 1/7/30/90/all-time filters — key metrics, top creators bar chart, timeline charts for shouts/comments/likes/registrations.
 
 **Setup**: skipped in test mode; non-fatal in dev (server continues without admin); fatal in production (exits code 1).
 
@@ -102,18 +125,21 @@ Single shared `EventSource` in `SSEContext.tsx`. All consumers subscribe via `su
 | `unpin_shout` | `{ shoutId }` | Admin unpins a shout |
 | `edit_shout` | `{ shoutId, content }` | Shout content edited by author |
 | `edit_comment` | `{ shoutId, commentId, content, quote }` (`quote` = the edited comment as a reply-quote DTO, so replies quoting it can refresh) | Comment content edited by author |
+| `campaign_jackpot` | `{ username, points, label }` | Campaign jackpot outcome (+500 / +1000 on the Winter Sale Wheel) |
 
 **Targeted (`broadcastToUser`):**
 
 | Event | Payload | Trigger |
 |-------|---------|---------|
-| `notification` | `{ id, type, actor, shoutId, commentId, isRead, timestamp, snippet }` | @mention or reply |
+| `notification` | `{ id, type, actor, shoutId, commentId, isRead, timestamp, snippet }` | @mention or reply; campaign claim delivered / sent back (actor = the «Администрация» system account) |
 
 SSE real-time updates only apply to the `new` tab. Popular and announcements tabs load on demand.
 
 ## Notification System
 
 **Types:** `mention` (user @mentioned in shout/comment), `reply` (comment on your shout not already a mention; OR sent to the author of a directly-quoted comment via `replyToId`).
+
+**System notices (campaigns):** `campaign_claim_delivered`, `campaign_claim_sent_back` (admin actions, pushed live) and `campaign_claim_pick_game` (created by the `campaign-tick` lock step, shown on next fetch). Their sender is the «Администрация» system account (`SYSTEM_USER_ID` in `helpers/system-user.js`, avatar `/favicon.svg`), so `actor` is always present.
 
 **Lifecycle:**
 - Created in `routes/shouts.js` (mention in new shouts) and `routes/comments.js` (mention + reply).
@@ -127,15 +153,16 @@ SSE real-time updates only apply to the `new` tab. Popular and announcements tab
 
 ## Database
 
-PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. All historical migrations squashed into a single `0001_init` baseline. Sessions stored in Redis.
+PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Older migrations were squashed into a `0001_init` baseline; later ones are incremental in `api/prisma/migrations/`. Sessions stored in Redis.
 
 **Migration / FK conventions**: IDs (UUIDs) are never updated in this project. Do not add `ON UPDATE CASCADE` to FK constraints — it will never fire and is dead boilerplate. Always use `ON UPDATE NO ACTION` (Prisma: `onUpdate: NoAction`) explicitly instead of relying on Prisma's default of `Cascade`.
 
 ### Models
 
 **User** (`users`)
-- `id` (UUID, PK), `username` (UNIQUE), `password_hash`, `avatar`, `email` (UNIQUE?), `is_banned` (0/1), `show_nsfw` (0/1), `show_politics` (0/1), `created_at`
+- `id` (UUID, PK), `username` (UNIQUE), `password_hash`, `avatar`, `email` (UNIQUE?), `is_banned` (0/1), `is_media_allowed` (bool, default true — false blocks creating new uploaded media; attaching existing media and YouTube auto-embeds are unaffected), `show_nsfw` (0/1), `show_politics` (0/1), `created_at`
 - Relations: `receivedNotifications`, `sentNotifications`, `ignoredByMe`, `ignoredByOthers`, `socials`
+- System account «Администрация» (`id` `00000000-0000-4000-8000-000000000001`, created by migration `20261202141141_add_campaigns`): sender of campaign notices. Password hash `!` (never matches) and no email, so nobody can log in or reset it; excluded from `/users/mentions` and user search
 
 **Shout** (`shouts`)
 - `id` (UUID), `user_id`→users, `parent_id` (legacy, unused), `content`, `visibility_tag` (""|spoiler|nsfw|politics), `is_pinned` (0/1), `is_deleted` (0/1/2), `created_at`
@@ -149,13 +176,17 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 - Indices: `(shout_id, created_at)`, `(created_at)` (global `GET /comments` ordering), `(user_id)`
 
 **Media** (`media`)
-- `id`, `user_id`→users, `media_type` (image|youtube), `media_url` (relative path or video ID), `media_meta` (JSON), `created_at`
+- `id`, `user_id`→users, `media_type` (image|video|youtube|giphy), `media_url` (relative path or video ID), `media_meta` (JSON), `created_at`
 - `media_meta` JSON: `{w, h, size, mime, animated}`. Original-quality JPG/PNG additionally carry `{orig: "original.<ext>", uploaded_at, converted, orientation?}` until downgraded (see Original-Quality Uploads).
 
 **ShoutMedia** (`shout_media`) / **CommentMedia** (`comment_media`) — feature 006
 - Composite PK `(shout_id, position)` / `(comment_id, position)`, plus `media_id`→media, `@@unique([shout_id, media_id])`
 - The **only** place a shout's/comment's attachment(s) live — a single image/video/YouTube/GIF is a one-row list here, a gallery is a 2–5-row list, position 0 is always the preview item. Written only by `helpers/attachments.js` — never insert into these tables from anywhere else.
 - Cap of 5 images per gallery, and images/YouTube/GIF/video are mutually exclusive within one shout or comment, enforced server-side in `helpers/attachments.js` (frontend gates are a secondary guard only). Immutable once published — no endpoint adds/removes/reorders rows after creation.
+
+**GifFavorite** (`gif_favorites`) — `user_id`→users (CASCADE), `provider`, `external_id`, `url`, `still`, `width`, `height`; UNIQUE `(user_id, provider, external_id)`
+
+**UserGif** (`user_gifs`) — personal GIF library: `user_id`→users (CASCADE), `media_id`→media, `is_deleted`; attached to no post, yet protects its media from reclamation (see [Infrastructure](infra.md))
 
 **ShoutLike** (`shout_likes`) — composite PK `(shout_id, user_id)`, cascade deletes
 
@@ -170,7 +201,7 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 - Index: `(email, purpose, used)`
 
 **Notification** (`notifications`)
-- `id`, `user_id`→users (CASCADE, recipient), `actor_id`→users (CASCADE), `type` (mention|reply), `shout_id`→shouts (SET NULL on delete)?, `comment_id`→comments (SET NULL on delete)?, `is_read`, `created_at`
+- `id`, `user_id`→users (CASCADE, recipient), `actor_id`→users (CASCADE; the «Администрация» system account for campaign notices), `type` (mention|reply|campaign_claim_*), `shout_id`→shouts (SET NULL on delete)?, `comment_id`→comments (SET NULL on delete)?, `is_read`, `created_at`
 - Index: `(user_id, is_read, created_at)` — efficient unread fetch
 - Hard-deleted after 14 days
 
@@ -194,6 +225,15 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 - `id`, `user_id`→users (CASCADE), `type` (steam|playstation|xbox|battlenet|epicgames|retroachievements|exophase|backloggd|youtube|myshows|telegram|x|discord|boosty), `url`, `display_name` (default ""), `created_at`, `updated_at`
 - UNIQUE `(user_id, type)` — one per platform per user; index `(user_id)`
 
+**Campaigns** (feature 013, migration `20261202141141_add_campaigns`, which seeds the `winter-2026` wheel campaign, 9 outcomes and 3 tiers). Generic so later giveaways can reuse the tables: `campaigns.mechanic` (only `wheel` today) decides how a play picks an outcome, `campaign_outcomes.kind` (only `points` today) decides what it grants
+- `campaigns` (dates, `account_cutoff_at`, `grand_prize_cap_cents`, per-event limits `plays_per_day` / `claims_per_user` / `accounts_per_steam` (all default 1), `locked_at`/`closed_at` idempotency markers), `campaign_outcomes` (integer `weight` in tenths of a percent), `campaign_tiers` (`threshold`, `cap_cents`)
+- `campaign_participants` — Steam link snapshot at the first play; UNIQUE `(campaign_id, user_id)`; index `(campaign_id, steam_key)`
+- `campaign_plays` — append-only; index `(campaign_id, user_id, day)`. Points are always the sum of plays (no stored balance). No IP column — IPs are never stored (GDPR)
+- `campaign_claims` — index `(campaign_id, user_id)`; a player's current claim is their latest; status `open | locked | sent_back | delivered | forfeited`; a ban voids a claim by derivation (never stored). `steam_app_id` comes from the user's store link; `steam_app_name`, `price_cents`, `price_currency`, `price_checked_at` are filled when the player picks a game and by the admin price check (Steam `appdetails` by numeric id, EUR store)
+- `steam_link_change_requests`, `campaign_flags` (timing flags only; UNIQUE `(campaign_id, kind, key)`), `campaign_audit_log`, `campaign_mail_log` (UNIQUE `(campaign_id, kind, key)` — scheduled admin mails sent once)
+- The per-event limits are not database constraints, so a future event can change them: the API counts and inserts in one transaction under Postgres advisory locks on the player (and, for a first play, the Steam account) — `withCampaignLocks` in `api/src/helpers/campaign-locks.js`. Requests for different players never wait on each other
+- All user FKs are `RESTRICT`; no campaign row is ever deleted
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -215,6 +255,10 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 | `ADMIN_EMAIL` | — | Admin panel login |
 | `ADMIN_PASSWORD_HASH` | — | BCrypt hash. Generate: `node -e "import('bcryptjs').then(b=>b.default.hash('YOUR_PASSWORD',12).then(console.log))"` |
 | `ADMIN_COOKIE_SECRET` | — | AdminJS session cookie (min 32 chars, required in production) |
+| `CAMPAIGN_ALERT_EMAIL` | — | Campaign admin alerts and digests inbox (production: `admin@vopley.net`); distinct from `ADMIN_EMAIL`. Unset = alerts only logged. Read by api and workers |
+| `CAMPAIGN_DEV_UNLIMITED_PLAYS` | — | Local testing only (`docker-compose.local.yml`): `1` lets an account play repeatedly; ignored when `NODE_ENV=production` |
+| `SITE_URL` | — | Public origin for links in campaign alert emails (e.g. `https://vopley.net`). Read by api and workers |
+| `GIPHY_API_KEY` | — | Giphy API key for `/gifs/search` and `/gifs/trending` |
 | `REDIS_HOST` | `redis` | Redis host (used for sessions + BullMQ) |
 | `REDIS_PORT` | `6379` | Redis port |
 | `WORKERS_PORT` | `3001` | Workers service port |
@@ -252,12 +296,13 @@ address never receives an email or creates a `VerificationCode`.
 - Rate limits: 20/min auth endpoints; 5/min forgot-password/send-code and email-change; 100/10min upload + shout-create (user falls back to IP)
 - Sharp: auto-rotate, strip EXIF, generate WebP variants, atomic tmp→permanent move
 - Animated GIFs: preserve `original.gif` + WebP thumbnail from first frame; `animated: true` in media DTO
-- Original-Quality Uploads: JPG/PNG within the size limit also keep a lossless `original.<ext>` whose privacy metadata (EXIF/GPS/IPTC/XMP for JPEG; text/eXIf chunks for PNG) is stripped **losslessly** via a marker/chunk walk in `helpers/media.js` (`stripJpegMetadata`/`stripPngMetadata`) — NOT via Sharp (which re-encodes). `buildMedia()` serves `original.<ext>` as `full` (opened/lightbox view) while `media_meta.orig` is present and `converted !== true`, plus `orientation` so the stripped original renders upright; `thumb`/`url` (320/960 WebP) are unchanged, and `full` reverts to `1600.webp` after downgrade. Oversized (Russian message from `oversizedMessage()`) and corrupt uploads are rejected and store nothing (tmp dir discarded). A background sweep performs the 24h downgrade — see [Infrastructure](infra.md).
+- Original-Quality Uploads: JPG/PNG within the size limit also keep a lossless `original.<ext>` whose privacy metadata (EXIF/GPS/IPTC/XMP for JPEG; text/eXIf chunks for PNG) is stripped **losslessly** via a marker/chunk walk in `helpers/media.js` (`stripJpegMetadata`/`stripPngMetadata`) — NOT via Sharp (which re-encodes). `buildMedia()` serves `original.<ext>` as `full` (opened/lightbox view) while `media_meta.orig` is present and `converted !== true`, plus `orientation` so the stripped original renders upright; `url` (960 WebP) is unchanged, and `full` reverts to `1600.webp` after downgrade. Oversized (Russian message from `oversizedMessage()`) and corrupt uploads are rejected and store nothing (tmp dir discarded). A background sweep performs the 24h downgrade — see [Infrastructure](infra.md).
 - Char limit: 400 effective chars; each newline costs 40 (`effectiveCharCount` helper)
 - Edit window: 60s after creation (`EDIT_WINDOW_MS` in `helpers/validation.js`); enforced by backend timestamp check, mirrored on frontend with countdown
 - Error responses: `{ error: "message" }`; graceful SIGTERM/SIGINT → Prisma disconnect
 - Request logging: `[API] METHOD /path` to stdout (skipped in test mode)
 - Unused vars prefixed `_`
+- AdminJS (`@adminjs/prisma`) exposes relation fields by the **relation name** (`campaign`, `user`, `tier`), not the `*_id` column, in both request payloads and record `params`. Hooks and `after` decorators that read `params.campaign_id`/`params.user_id` silently get `undefined` (this once bypassed the campaign settings freeze); read the relation name, falling back to the column
 - Shared helper functions belong in `helpers/` (e.g. `helpers/common.js`) — never duplicate a function across route or helper files; if it's needed in more than one place, extract it first
 
 ## Architecture Notes (Backend)

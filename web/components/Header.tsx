@@ -5,10 +5,12 @@ import { navigateTo } from '../hooks/useRoute';
 import { useScrollLock } from '../hooks/useScrollLock';
 import NotificationDropdown from './NotificationDropdown';
 import SearchDropdown from './SearchDropdown';
+import { useWheelAvailable } from '../hooks/useWheelAvailable';
 import CommentFeedToggle from './CommentFeedToggle';
 
 const Header: React.FC = () => {
   const { user, openModal, logout } = useAuth();
+  const wheelAvailable = useWheelAvailable(user?.id);
   const { theme, toggle } = useTheme();
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -42,6 +44,17 @@ const Header: React.FC = () => {
           <div className="flex items-center gap-2 text-th-text-3">
             {/* Search */}
             {user && <SearchDropdown onFocusChange={setSearchOpen} />}
+
+            {/* Winter Sale Wheel — logged-in users only, while an event is visible */}
+            {user && wheelAvailable && (
+              <a href="/wheel" title="Зимнее колесо" className="p-2 hover:text-th-text transition-colors" aria-label="Зимнее колесо">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="12" r="1.5" />
+                  <path d="M12 3v7.5M12 13.5V21M3 12h7.5M13.5 12H21M5.6 5.6l5.3 5.3M13.1 13.1l5.3 5.3M18.4 5.6l-5.3 5.3M10.9 13.1l-5.3 5.3" />
+                </svg>
+              </a>
+            )}
 
             {/* Live comments feed — immediately before the bell */}
             {user && <CommentFeedToggle />}

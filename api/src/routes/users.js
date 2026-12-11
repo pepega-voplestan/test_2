@@ -9,13 +9,14 @@ import {
   generateCode, CODE_EXPIRY_MINUTES, CODE_MAX_ATTEMPTS,
 } from "../helpers/validation.js";
 import { enrichFeed } from "../helpers/feed.js";
+import { SYSTEM_USER_ID } from "../helpers/system-user.js";
 
 const router = Router();
 
 /* list users for mention autocomplete */
 router.get("/users/mentions", asyncHandler(async (_req, res) => {
   const users = await prisma.user.findMany({
-    where: { is_banned: 0 },
+    where: { is_banned: 0, id: { not: SYSTEM_USER_ID } },
     select: { id: true, username: true, avatar: true },
     orderBy: { username: "asc" },
   });

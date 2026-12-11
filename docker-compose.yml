@@ -45,6 +45,8 @@ services:
       EMAIL_FROM: "Вопли <noreply@vopley.net>"
       ANNOUNCEMENTS_SECRET: ${ANNOUNCEMENTS_SECRET}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
+      CAMPAIGN_ALERT_EMAIL: ${CAMPAIGN_ALERT_EMAIL:-}
+      SITE_URL: ${SITE_URL:-}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
       ADMIN_COOKIE_SECRET: ${ADMIN_COOKIE_SECRET}
       REDIS_HOST: redis
@@ -83,6 +85,10 @@ services:
       MEDIA_PATH: /media
       MEDIA_UNPUBLISHED_GRACE_DAYS: ${MEDIA_UNPUBLISHED_GRACE_DAYS:-7}
       MEDIA_DELETED_GRACE_DAYS: ${MEDIA_DELETED_GRACE_DAYS:-7}
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      EMAIL_FROM: "Вопли <noreply@vopley.net>"
+      CAMPAIGN_ALERT_EMAIL: ${CAMPAIGN_ALERT_EMAIL:-}
+      SITE_URL: ${SITE_URL:-}
     volumes:
       - media:/media
     expose:

@@ -10,11 +10,12 @@ web/
 │   ├── ShoutFeed.tsx           # Feed: new/popular/announcements tabs, SSE updates; popular has dual sort
 │   ├── ShoutInput.tsx          # Composer: gallery (up to 5 images via PendingMediaStrip), emoji/GIF, polls, drag-drop, Ctrl+Enter; spoiler/nsfw require media
 │   ├── ShoutCard.tsx           # Shout display: comments, likes, delete, inline edit (60s window with countdown); inline embeds; collapsible pinned shout (eye icon, localStorage); `pinCollapsible={false}` on the shout page (pin always expanded, no collapse control); reply composer mirrors ShoutInput's media handling via useMediaAttachments
-│   ├── ShoutPage.tsx           # Single shout detail view (#/shout/:id); always passes pinCollapsible={false}
+│   ├── ShoutPage.tsx           # Single shout detail view (/shout/:id); always passes pinCollapsible={false}
 │   ├── MentionInput.tsx        # contenteditable composer with @mention autocomplete; ref handle: clear/focus/scrollIntoView/insertText/insertMention/wrapSpoiler/populate
 │   ├── CommentFeedToggle.tsx   # Header icon (before bell) + unseen highlight (icon turns white, no counter) for the live comments sidebar (feature 012)
 │   ├── CommentFeedPanel.tsx    # Right sidebar / mobile overlay: compact comment rows, media icon, shout-tag blur, soft-hide, jump-to-comment, left-side scrollbar
 │   ├── NotificationDropdown.tsx # Bell + unread badge + hover-to-read list + infinite scroll
+│   ├── DonationModal.tsx       # Donation widgets (project / VPN) opened from NotificationDropdown (feature 010)
 │   ├── SearchDropdown.tsx      # Search pill in header: user/shout search via pg_trgm, backdrop close, scroll lock; hidden for guests
 │   ├── ProfilePage.tsx         # Profile view/edit + social links
 │   ├── ProfileSocials.tsx      # Social icons grid (copy-to-clipboard) + modal editor
@@ -24,6 +25,11 @@ web/
 │   ├── PollEditor.tsx          # Poll creation: 2-7 options, multi-select toggle, validation
 │   ├── PollBlock.tsx           # Poll display/voting: progress bars, vote counts, optimistic updates
 │   ├── GalleryCarousel.tsx     # Published gallery viewer (2+ images): one item at a time, pointer-swipe with finger-tracking drag, looping arrows (hidden on coarse-pointer/touch devices), position indicator; renders null for 0-1 items (single-image path handles that)
+│   ├── WheelPage.tsx           # /wheel (login required): renders the current wheel campaign from /campaigns/current + /campaigns/:slug/me + /leaderboard; spinner, progress, claim form, top 10 (leader highlighted), console-player rules line; read-only after close
+│   ├── WheelSpinner.tsx        # SVG wheel, slices sized by chance; not optimistic — settles on the server's segment
+│   ├── WheelProgress.tsx, WheelClaimForm.tsx, WheelLeaderboard.tsx # Wheel campaign parts (no per-play history)
+│   ├── WinterBackdrop.tsx      # Looping winter video behind the top of the feed and wheel page (fixed, parallax, reduced-motion aware); mounted in App.tsx
+│   ├── JackpotToast.tsx        # Site-wide «Игрок … сорвал джекпот!» toast from the campaign_jackpot SSE event (mounted inside SSEProvider)
 │   ├── PendingMediaStrip.tsx   # Composer preview strip for not-yet-uploaded gallery items: 80px tiles, per-item remove (pointer-based tap-vs-scroll gesture detection), click-to-Lightbox
 │   └── Lightbox.tsx            # Fullscreen image: drag-dismiss, pinch/scroll zoom, pan, scroll lock
 ├── context/
@@ -36,12 +42,16 @@ web/
 │   └── CommentFeedContext.tsx  # useCommentFeed() — live comments sidebar buffer + SSE (feature 012)
 ├── utils/
 │   ├── plural.ts               # Russian declension helpers
+│   ├── wheel.ts                # Wheel page pure helpers (progress maths, store-URL guard, Moscow dates, landing rotation)
+│   ├── scrollAnchor.ts         # Anchor-based scroll restoration shared by ShoutFeed + ProfilePage (feature 009)
+│   ├── notifDiag.ts            # TEMPORARY diagnostic for the stuck unread badge; delete with its call sites once the cause is known
 │   ├── commentFeedPreview.ts   # previewText / hasAttachment for comments feed
 │   ├── commentFeedTime.ts      # relative Russian timestamps for comments feed
 │   └── renderContent.tsx       # InlineSpoiler + mention/URL render shared by comments feed; `blurred` option blurs everything except @mention links
 ├── hooks/
-│   ├── useRoute.ts             # Hash-based routing
+│   ├── useRoute.ts             # Path-based routing (legacy `#/…` URLs redirected to clean paths)
 │   ├── useSSE.ts               # Thin wrapper around SSEContext.subscribe
+│   ├── useWheelAvailable.ts    # Whether to show the header wheel link: GET /campaigns/current, once per logged-in user
 │   ├── useScrollLock.ts        # Scroll lock utility (used by Lightbox, Header logout dialog, SearchDropdown)
 │   ├── useMentionUsers.ts      # Module-level singleton cache for mention list
 │   ├── useGifPicker.ts         # Giphy search/trending/favorites/own-GIF state for GifPicker.tsx
@@ -49,7 +59,7 @@ web/
 ├── tests/
 │   ├── setup.ts                # DOM mocks (matchMedia, scrollTo)
 │   ├── helpers.tsx             # renderWithProviders()
-│   └── unit/                   # effectiveLength, plural, GalleryCarousel, Lightbox, PendingMediaStrip, useMediaAttachments, composerParity, ShoutFeed, ShoutPage, CommentFeed
+│   └── unit/                   # Component + util tests (see [Testing](testing.md))
 ├── public/                     # favicon.svg, manifest.json, robots.txt, sitemap.xml, social icons (steam.svg, xbox.svg, playstation.svg, epicgames.png, boosty.png, retroachievements.png, battlenet.webp, exophase-com-icon.png, backloggd-icon-filled-256.webp, myshows.png)
 ├── App.tsx, index.tsx, types.ts, index.html
 ├── vite.config.ts              # Dev proxy: /api and /media → localhost:3000
@@ -63,7 +73,7 @@ web/
 - `useIgnoredUsers()` provides: `ignoredUserIds`, `isIgnored()`, `addIgnoredUser()`, `removeIgnoredUser()`
 - `useCommentFeed()` provides: `panelOpen`, `setPanelOpen`/`togglePanel`, `items`, `hasUnseen`, soft-hide helpers, `hydrateFromFeed`
 - Auth flow: 2-step registration (send code → verify); password reset (send code → verify → new password)
-- Hash routing via `useRoute.ts`: `#/` (feed), `#/profile/:id`, `#/shout/:id`
+- Path routing via `useRoute.ts`: `/` (feed), `/profile/:id`, `/shout/:id` (optional `?comment=:id`), `/wheel`; old `#/…` URLs are redirected
 - Tailwind via CDN; theme tokens `th-*` classes backed by CSS vars `--th-*`; dark mode via `.dark` on `<html>`
 - Fetch with `credentials: "include"`; optimistic UI (likes, delete) with rollback on error
 - PascalCase components, camelCase functions/variables; all UI text in Russian with proper declensions
@@ -74,7 +84,7 @@ web/
 
 ## Architecture Notes (Frontend)
 
-- SPA with hash routing — no server-side route handling needed.
+- SPA with path routing — nginx SPA fallback serves `index.html` for every route.
 - **@mentions**: serialized as `@[username:userId]` tokens. `MentionInput.tsx` = contenteditable div, `@` opens dropdown of up to 5 matching users (client-side filtered from module-level cached list). `renderContent` in ShoutCard parses tokens → `#/profile/:id` links. User list lazy-fetched on first `@` via `GET /users/mentions`, cached for browser session.
 - **Comment quoting**: clicking "Reply" on a comment sets `replyToId` in the POST body. Backend attaches `reply_to` FK (self-referential, SET NULL on delete). `QuoteBlock` in ShoutCard renders quoted snippet with author; click scrolls to original. The quoted comment's author always receives a `reply` notification, independent of @mention logic.
 - **Embeds** (`extractEmbeds()` in ShoutCard): auto-detects URLs and renders inline. Platforms: **YouTube** (iframe, oEmbed, 5s timeout), **Twitter/X** (fxtwitter API, module-level `tweetCache`, shows author/text/photos/stats; image proxy via `pbs.fxtwitter.com`), **Steam** (server-side proxy `/steam/app/:appId`, module-level `steamCache`, shows name/description/price/recommendations in Russian), **Imgur** (direct images + pages + albums), **Coub** (iframe), **Tenor** (iframe), **Giphy** (iframe, multiple URL patterns). Rendered in URL order found in text.
@@ -83,6 +93,7 @@ web/
 - **Social links**: 14 platforms (steam, playstation, xbox, battlenet, epicgames, retroachievements, exophase, backloggd, youtube, myshows, telegram, x, discord, boosty), one per platform per user. Plain-text socials (Battle.net, Epic Games, Discord, Telegram) are stored as raw values; any social whose stored value isn't an `http(s)` URL renders as a copy-to-clipboard badge rather than a link.
 - Lightbox: drag-to-dismiss (vertical swipe + velocity), Escape, click-outside, scroll lock. Pointer events (unified mouse/touch). Pinch-to-zoom, scroll-to-zoom, pan when zoomed, double-tap/click to toggle zoom.
 - **`NotificationDropdown.tsx`**: bell icon + unread badge in Header; notifications as `<a>` elements (right-click open in new tab); actor avatar, text, snippet, relative timestamp; "mark all read" button; infinite scroll via `IntersectionObserver`.
+- **Winter Sale Wheel campaign** (feature 013): `/wheel` route; header wheel icon only for logged-in users while a campaign is visible. Data comes from the generic campaign API (shared `/campaigns/current`, personal `/campaigns/:slug/me`, `/leaderboard`). Pure helpers in `utils/wheel.ts` (progress maths, store-URL guard mirroring the server Zod rule, Moscow date formatting, landing rotation); `pluralPoints` in `utils/plural.ts`. `NotificationDropdown` renders actor-less `campaign_claim_*` notices linking to `/wheel`. `.neon-frame` (palette via `--neon-colors`, `.neon-winter` variant) is a reusable CSS class in `index.html`.
 - **Collapsible pinned shout**: eye icon in ShoutCard owner header toggles collapse. State persisted in `localStorage` at `pinnedCollapsed:${shoutId}`; stale keys pruned on feed reset (when current pinned id changes); `unpin_shout` SSE clears the key immediately. `pinCollapsible={false}` (ShoutPage) renders the pin expanded without the collapse control and never writes the key — the stored preference only changes via an explicit click in the feed.
 - **Live comments feed (feature 012)**: auth-only header toggle before the bell opens a right sidebar (desktop 340px, overlays the right edge without shifting `main`; mobile ≤767px full overlay under the header; scrollbar on the left via `direction: rtl` on the scroller). Spec: `specs/012-comments-feed/`.
   - **Data**: buffer of the newest 100 comments, no pagination. Hydrates from `GET /api/v1/comments?limit=100&excludeMine=true&excludeMyShouts=true` (upsert-only merge; throttled to once per 60s, also on tab resume / `online`) and stays live via SSE. The viewer's own comments and comments on the viewer's shouts never enter the buffer (they already arrive as notifications): the server filters the listing, the client filters `new_comment` using the `shout` summary in the event (an event without it is ignored).

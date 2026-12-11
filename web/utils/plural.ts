@@ -48,3 +48,12 @@ export const IMAGE_FORMS: PluralForms = {
   few: 'изображения',
   many: 'изображений',
 };
+
+/* ---------- Winter Sale Wheel (feature 013) ---------- */
+
+export const POINT_FORMS: PluralForms = { one: 'очко', few: 'очка', many: 'очков' };
+
+/** "21 очко", "22 очка", "1100 очков" */
+export function pluralPoints(count: number): string {
+  return pluralize(count, POINT_FORMS);
+}

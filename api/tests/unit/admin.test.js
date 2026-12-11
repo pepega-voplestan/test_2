@@ -29,7 +29,10 @@ vi.mock("adminjs", () => {
   class ComponentLoader {
     add(name, path) { return name; }
   }
-  return { default: AdminJS, ComponentLoader };
+  class ValidationError extends Error {
+    constructor(propertyErrors, baseError) { super(baseError?.message); this.propertyErrors = propertyErrors; this.baseError = baseError; }
+  }
+  return { default: AdminJS, ComponentLoader, ValidationError };
 });
 
 vi.mock("@adminjs/express", () => ({
@@ -372,5 +375,66 @@ describe("authenticate callback", () => {
 
   it("returns null for wrong password", async () => {
     expect(await authenticate("admin@test.local", "wrongpass")).toBeNull();
+  });
+});
+
+describe("Winter Sale Wheel admin wiring", () => {
+  let resources;
+  const byModel = (name) => resources.find((r) => r.resource.model.__modelName === name);
+  const context = (params = { id: "claim-1" }) => ({
+    record: { params, toJSON: vi.fn().mockReturnValue({}) },
+    resource: { _decorated: null, id: vi.fn().mockReturnValue("CampaignClaim") },
+    h: { recordActionUrl: vi.fn().mockReturnValue("/admin/resources/CampaignClaim/records/claim-1/show") },
+    currentAdmin: { email: "admin@test.local" },
+  });
+
+  beforeAll(async () => {
+    setValidEnv();
+    await setupAdmin();
+    resources = capturedConfig.value.resources;
+  });
+  afterAll(clearAdminEnv);
+
+  it("a failing claim action returns an error notice instead of throwing", async () => {
+    // mockPrisma has no rewardClaim model, so the action fails inside.
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const actions = byModel("CampaignClaim").options.actions;
+    for (const name of ["checkPrice", "profileChecked", "deliver", "sendBack", "handOverGrandPrize"]) {
+      const result = await actions[name].handler({ method: "post", payload: { reason: "x" } }, {}, context());
+      expect(result.notice).toMatchObject({ type: "error" });
+      expect(result.notice.message).toMatch(/[А-Яа-я]/);
+    }
+    consoleError.mockRestore();
+  });
+
+  it("«Вернуть на перевыбор» opens its form on GET and is offered only for open or locked claims", async () => {
+    const action = byModel("CampaignClaim").options.actions.sendBack;
+    const result = await action.handler({ method: "get" }, {}, context());
+    expect(result.notice).toBeUndefined();
+    const visible = (status) => action.isVisible({ record: { params: { status } } });
+    expect(["open", "locked", "sent_back", "delivered", "forfeited"].map(visible)).toEqual([true, true, false, false, false]);
+  });
+
+  it("claims, spins and the audit log cannot be deleted", () => {
+    for (const name of ["CampaignClaim", "CampaignPlay", "CampaignAuditLog", "CampaignParticipant", "SteamLinkChangeRequest", "CampaignFlag", "CampaignMailLog"]) {
+      const actions = byModel(name).options.actions;
+      expect(actions.delete).toEqual({ isAccessible: false });
+      expect(actions.bulkDelete).toEqual({ isAccessible: false });
+    }
+  });
+
+  it("a claim edit keeps only the reason and the profile-check note", async () => {
+    const before = byModel("CampaignClaim").options.actions.edit.before;
+    const request = await before({ method: "post", payload: { reason: "Нет в регионе", status: "delivered", profile_checked_note: "ок" } });
+    expect(request.payload).toEqual({ reason: "Нет в регионе", profile_checked_note: "ок" });
+  });
+
+  it("a settings edit after the start is refused with a validation error", async () => {
+    mockPrisma.campaign = { findUnique: vi.fn().mockResolvedValue({ play_starts_at: new Date(Date.now() - 1000) }) };
+    const before = byModel("CampaignOutcome").options.actions.edit.before;
+    // AdminJS sends the relation as `campaign`, not the column name.
+    await expect(before({ method: "post", payload: { campaign: "ev1", weight: 1 } }, { record: { params: {} } }))
+      .rejects.toThrow(/уже началось/);
+    delete mockPrisma.campaign;
   });
 });

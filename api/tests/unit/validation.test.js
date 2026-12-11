@@ -339,7 +339,7 @@ describe("email domain whitelist — isAllowedEmailDomain", () => {
   });
 
   it("matches on the domain after the last @ only", () => {
-    // Zod guards real input; this is defensive. The final segment is the domain.
+    // Zod guards real input; this is defensive. The final outcome is the domain.
     expect(isAllowedEmailDomain("weird@x@gmail.com")).toBe(true);
     expect(isAllowedEmailDomain("weird@x@example.com")).toBe(false);
   });

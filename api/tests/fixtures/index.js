@@ -276,3 +276,121 @@ export async function createVerificationCode(overrides = {}) {
     },
   });
 }
+
+/* ───────────────────────── Winter Sale Wheel ───────────────────────── */
+
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+export const CAMPAIGN_SLUG = "winter-2026";
+export const DEFAULT_OUTCOME_WEIGHTS = [291, 250, 180, 120, 80, 50, 20, 7, 2];
+
+/** Spin start for each phase, relative to now; the other dates follow the real calendar's spacing. */
+const PHASE_START = {
+  before: () => Date.now() + DAY,
+  playing: () => Date.now() - 3 * DAY,
+  locked: () => Date.now() - 17 * DAY - HOUR,
+  closed: () => Date.now() - 17 * DAY - 45 * HOUR - DAY,
+};
+
+/**
+ * Shift the migration-seeded campaign (never a second one) into `phase` relative to now, clear
+ * lock/close markers and restore the agreed weights. `overrides` sets any date explicitly.
+ */
+export async function setCampaign(phase = "playing", overrides = {}) {
+  const prisma = getTestPrisma();
+  const start = PHASE_START[phase]();
+  const lock = start + 17 * DAY;
+  const campaign = await prisma.campaign.update({
+    where: { slug: CAMPAIGN_SLUG },
+    data: {
+      play_starts_at: new Date(start),
+      play_ends_at: new Date(lock),
+      lock_at: new Date(lock),
+      choice_deadline_at: new Date(lock + 12 * HOUR),
+      repick_deadline_at: new Date(lock + 42 * HOUR),
+      sale_ends_at: new Date(lock + 45 * HOUR),
+      // Fixed well in the past so a phase shift never moves fixture users across the cutoff.
+      account_cutoff_at: new Date(Date.now() - 60 * DAY),
+      locked_at: null,
+      closed_at: null,
+      gifting_steam_url: "https://steamcommunity.com/id/vopley_gifts",
+      plays_per_day: 1,
+      claims_per_user: 1,
+      accounts_per_steam: 1,
+      ...overrides,
+    },
+  });
+  const outcomes = await prisma.campaignOutcome.findMany({ where: { campaign_id: campaign.id }, orderBy: { position: "asc" } });
+  for (const s of outcomes) {
+    await prisma.campaignOutcome.update({ where: { id: s.id }, data: { weight: DEFAULT_OUTCOME_WEIGHTS[s.position] } });
+  }
+  return prisma.campaign.findUnique({
+    where: { id: campaign.id },
+    include: { outcomes: { orderBy: { position: "asc" } }, tiers: { orderBy: { threshold: "asc" } } },
+  });
+}
+
+/** Force every spin onto one outcome (e.g. the jackpot) by zeroing the other weights. */
+export async function forceCampaignOutcome(campaign, position) {
+  const prisma = getTestPrisma();
+  for (const s of campaign.outcomes) {
+    await prisma.campaignOutcome.update({ where: { id: s.id }, data: { weight: s.position === position ? 1000 : 0 } });
+  }
+}
+
+/**
+ * A user who meets every eligibility rule for `campaign` unless told otherwise: registered and
+ * posting before the cutoff, with a Steam link.
+ */
+export async function createCampaignUser(campaign, opts = {}) {
+  const beforeCutoff = new Date(campaign.account_cutoff_at.getTime() - DAY);
+  const user = await createUser({
+    created_at: opts.registeredAt ?? beforeCutoff,
+    is_banned: opts.banned ? 1 : 0,
+    ...(opts.email !== undefined ? { email: opts.email } : {}),
+  });
+  if (opts.withShout !== false) {
+    await createShout({ userId: user.id, created_at: beforeCutoff, is_deleted: opts.shoutDeleted ? 1 : 0 });
+  }
+  if (opts.steamUrl !== null) {
+    await createSocial({
+      userId: user.id,
+      type: "steam",
+      url: opts.steamUrl ?? `https://steamcommunity.com/profiles/7656119${String(Math.floor(Math.random() * 1e10)).padStart(10, "0")}`,
+    });
+  }
+  return user;
+}
+
+/** Record spins directly (bypassing the API) on consecutive past Moscow days. */
+export async function createCampaignPlays(campaign, userId, pointsList, { participantSteamUrl } = {}) {
+  const prisma = getTestPrisma();
+  const outcome = campaign.outcomes[0];
+  const startDay = new Date(campaign.play_starts_at.getTime() + 3 * HOUR);
+  if (participantSteamUrl !== null) {
+    const steamUrl = participantSteamUrl ?? `https://steamcommunity.com/profiles/${userId}`;
+    await prisma.campaignParticipant.upsert({
+      where: { campaign_id_user_id: { campaign_id: campaign.id, user_id: userId } },
+      create: { campaign_id: campaign.id, user_id: userId, steam_url: steamUrl, steam_key: `key-${userId}` },
+      update: {},
+    });
+  }
+  const offset = await prisma.campaignPlay.count({ where: { campaign_id: campaign.id, user_id: userId } });
+  const spins = [];
+  for (let i = 0; i < pointsList.length; i++) {
+    const at = new Date(startDay.getTime() + (offset + i) * DAY);
+    spins.push(
+      await prisma.campaignPlay.create({
+        data: {
+          campaign_id: campaign.id,
+          user_id: userId,
+          day: new Date(`${at.toISOString().slice(0, 10)}T00:00:00.000Z`),
+          outcome_id: outcome.id,
+          points: pointsList[i],
+          created_at: at,
+        },
+      })
+    );
+  }
+  return spins;
+}
