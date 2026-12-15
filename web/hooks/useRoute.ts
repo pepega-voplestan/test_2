@@ -12,10 +12,11 @@ if (typeof window !== "undefined" && "scrollRestoration" in window.history) {
   window.history.scrollRestoration = "manual";
 }
 
-type Route =
+export type Route =
   | { page: "feed" }
   | { page: "profile"; userId: string }
-  | { page: "shout"; shoutId: string; commentId?: string };
+  | { page: "shout"; shoutId: string; commentId?: string }
+  | { page: "event"; slug: string };
 
 function parsePath(): Route {
   const path = window.location.pathname;
@@ -33,6 +34,14 @@ function parsePath(): Route {
     const commentId = new URLSearchParams(window.location.search).get("comment");
     if (commentId) route.commentId = commentId;
     return route;
+  }
+
+  // /events/<slug> or /<slug> (feature 014). Any single segment shaped like the server's
+  // eventSlugSchema may be an event; the server decides, and an unknown one renders
+  // «Не найдено» (R12).
+  const eventMatch = path.match(/^\/(?:events\/)?([a-z0-9-]{3,48})\/?$/);
+  if (eventMatch) {
+    return { page: "event", slug: eventMatch[1] };
   }
 
   return { page: "feed" };

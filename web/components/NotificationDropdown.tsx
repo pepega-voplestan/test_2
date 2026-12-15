@@ -31,7 +31,36 @@ function formatRelativeTime(isoTimestamp: string): string {
   return new Date(isoTimestamp).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 }
 
+function eventNotificationText(n: Notification): string | null {
+  const e = n.event;
+  if (!e) return null;
+  const reason = e.reason ? `. Причина: ${e.reason}` : '';
+  switch (n.type) {
+    case 'event_award_pending':
+      if (e.game_name) return `Вы выиграли «${e.prize_title}» в событии «${e.title}». Игра: «${e.game_name}»`;
+      return e.can_claim
+        ? `Вы выиграли «${e.prize_title}» в событии «${e.title}». Выберите игру`
+        : `Вы выиграли «${e.prize_title}» в событии «${e.title}», но выбрать игру уже нельзя`;
+    case 'event_award_rejected':
+      return `Выбор для «${e.prize_title}» отклонён${reason}. Выберите другую игру`;
+    case 'event_award_delivered':
+      return `Подарок «${e.prize_title}» отправлен в Steam`;
+    case 'event_award_forfeited':
+      return `Приз «${e.prize_title}» аннулирован${reason}`;
+    default:
+      return null;
+  }
+}
+
+function notificationHref(n: Notification): string {
+  if (n.event) return n.event.path;
+  if (!n.shoutId) return '/';
+  return n.commentId ? `/shout/${n.shoutId}?comment=${n.commentId}` : `/shout/${n.shoutId}`;
+}
+
 function notificationText(n: Notification): string {
+  const eventText = eventNotificationText(n);
+  if (eventText) return eventText;
   const name = n.actor.name;
   if (n.type === 'reply') return `${name} ответил на вашу запись`;
   if (n.commentId) return `${name} упомянул вас в комментарии`;
@@ -71,20 +100,11 @@ const NotificationItem: React.FC<NotificationItemProps> = ({ notification: n, on
     // click and navigateTo() a second time, double-pushing history — Назад
     // would then need two clicks (the first just pops the duplicate entry).
     e.stopPropagation();
-    if (n.shoutId) {
-      const path = n.commentId
-        ? `/shout/${n.shoutId}?comment=${n.commentId}`
-        : `/shout/${n.shoutId}`;
-      navigateTo(path);
-    }
+    if (n.shoutId || n.event) navigateTo(href);
     onClose();
   }
 
-  const href = n.shoutId
-    ? n.commentId
-      ? `/shout/${n.shoutId}?comment=${n.commentId}`
-      : `/shout/${n.shoutId}`
-    : '/';
+  const href = notificationHref(n);
 
   return (
     <a

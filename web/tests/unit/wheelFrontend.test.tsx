@@ -1,0 +1,92 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import WheelFrontend from '../../events/wheel/WheelFrontend';
+import { computeSlices, sliceAtPointer } from '../../events/wheel/slices';
+import type { UseEvent } from '../../events/useEvent';
+import type { EventPageState } from '../../types';
+
+const outcomes = [
+  { label: '+10', points: 10, weight: 3, jackpot: false },
+  { label: '+20', points: 20, weight: 1, jackpot: false },
+];
+
+const STEAM = 'https://steamcommunity.com/profiles/76561198000000001';
+const ME = { steam_url: STEAM, points: 0, place: null, next_milestone: null, actions_left: 1, next_action_at: null };
+
+function makeEvent(over: { me?: typeof ME | null; phase?: 'active' | 'claiming' } = {}): UseEvent {
+  const state = {
+    server_now: new Date().toISOString(),
+    event: {
+      slug: 'winter-sale-2026', frontend: 'winter-wheel', mechanic: 'points', title: 'Колесо', description: '', phase: over.phase ?? 'active',
+      dates: { starts_at: null, ends_at: null, claim_ends_at: null },
+      view: { outcomes, allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_prizes: [] },
+    },
+    eligibility: { eligible: true, reasons: [] },
+    me: over.me === undefined ? ME : over.me, top: [], awards: [], gifting_profile_url: null,
+  } as unknown as EventPageState;
+  return {
+    state, loading: false, notFound: false, loadError: null, clockOffset: 0,
+    act: vi.fn().mockResolvedValue({ result: { outcome_index: 1, label: '+20', points: 20, jackpot: false }, replayed: false, me: null, server_now: '' }),
+    settle: vi.fn().mockResolvedValue(undefined),
+    join: vi.fn().mockResolvedValue(undefined),
+    changeSteamProfile: vi.fn().mockResolvedValue(undefined),
+  } as unknown as UseEvent;
+}
+
+beforeEach(() => {
+  // One frame jumps far ahead, so the settle animation finishes on its first frame.
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now() + 60_000), 0) as unknown as number);
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('WheelFrontend', () => {
+  it('spins and lands on the outcome the server returned, then shows it', async () => {
+    const event = makeEvent();
+    const { container } = render(<WheelFrontend event={event} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Крутить колесо' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('+20 очков'));
+    const rotor = container.querySelector('svg path')!.parentElement!.parentElement!;
+    const rotation = Number(rotor.getAttribute('transform')!.match(/rotate\(([-\d.]+)/)![1]);
+    expect(rotation).toBeGreaterThanOrEqual(720);
+    expect(sliceAtPointer(computeSlices(outcomes.map((o) => o.weight)), rotation)).toBe(1);
+    expect(event.settle).toHaveBeenCalled();
+  });
+
+  it('before joining: no spin button, the Steam link form joins', async () => {
+    const event = makeEvent({ me: null });
+    render(<WheelFrontend event={event} />);
+    expect(screen.queryByRole('button', { name: 'Крутить колесо' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Ссылка на ваш профиль Steam, куда дарить подарок'), { target: { value: STEAM } });
+    fireEvent.click(screen.getByRole('button', { name: 'Участвовать' }));
+    await waitFor(() => expect(event.join).toHaveBeenCalledWith(STEAM));
+  });
+
+  it('a refused link shows the server message inline', async () => {
+    const event = makeEvent({ me: null });
+    const { EventRequestError } = await import('../../events/useEvent');
+    (event.join as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new EventRequestError(409, 'Этот профиль Steam уже участвует'));
+    render(<WheelFrontend event={event} />);
+    fireEvent.change(screen.getByLabelText('Ссылка на ваш профиль Steam, куда дарить подарок'), { target: { value: STEAM } });
+    fireEvent.click(screen.getByRole('button', { name: 'Участвовать' }));
+    await waitFor(() => expect(screen.getByText('Этот профиль Steam уже участвует')).toBeTruthy());
+  });
+
+  it('a participant can change the link while active, not while claiming', async () => {
+    const event = makeEvent();
+    render(<WheelFrontend event={event} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить' }));
+    const next = 'https://steamcommunity.com/profiles/76561198000000002';
+    fireEvent.change(screen.getByLabelText('Новая ссылка на ваш профиль Steam'), { target: { value: next } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => expect(event.changeSteamProfile).toHaveBeenCalledWith(next));
+    cleanup();
+
+    render(<WheelFrontend event={makeEvent({ phase: 'claiming' })} />);
+    expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
+    expect(screen.getByText(/Сменить его теперь может только администрация/)).toBeTruthy();
+  });
+});

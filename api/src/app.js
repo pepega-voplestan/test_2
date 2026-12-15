@@ -2,13 +2,16 @@ import express from "express";
 import session from "express-session";
 import rateLimit from "express-rate-limit";
 import { mountRoutes } from "./routes/index.js";
+import { createEventLimiter, EVENT_WRITE_PATH } from "./events/rate-limit.js";
 
 const isTest = process.env.NODE_ENV === "test";
 const isProd = process.env.NODE_ENV === "production";
 
 const app = express();
 app.set("trust proxy", 1);
-app.use(express.json({ limit: "50kb" }));
+// AdminJS parses its own bodies and refuses a request already parsed (WrongArgumentError).
+const jsonParser = express.json({ limit: "50kb" });
+app.use((req, res, next) => (req.path.startsWith("/admin") ? next() : jsonParser(req, res, next)));
 
 // Request logging middleware (skip in test)
 if (!isTest) {
@@ -25,7 +28,8 @@ if (!isTest) {
     const adminLoginLimiter = rateLimit({ windowMs: 15 * 60_000, max: 10, message: "Too many login attempts" });
     app.use("/admin/login", adminLoginLimiter);
 
-    const { admin, adminRouter } = await setupAdmin();
+    const { admin, adminRouter, adminAssets } = await setupAdmin();
+    app.use(`${admin.options.rootPath}/custom`, adminAssets);
     app.use(admin.options.rootPath, adminRouter);
     console.log(`[API] Admin panel available at ${admin.options.rootPath}`);
   } catch (err) {
@@ -101,6 +105,7 @@ if (!isTest) {
   app.use("/api/v1/upload/media", uploadLimiter);
   app.use("/api/v1/gifs/upload", uploadLimiter);
   app.use("/api/v1/shouts", postLimiter);
+  app.use(EVENT_WRITE_PATH, createEventLimiter());
 }
 
 // Swagger UI — dev only

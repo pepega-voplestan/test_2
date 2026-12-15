@@ -86,15 +86,31 @@ export interface MentionUser {
   avatar: string;
 }
 
+export type EventNotificationType =
+  | 'event_award_pending'
+  | 'event_award_rejected'
+  | 'event_award_delivered'
+  | 'event_award_forfeited';
+
 export interface Notification {
   id: string;
-  type: 'mention' | 'reply';
+  type: 'mention' | 'reply' | EventNotificationType;
   actor: { id: string; name: string; avatar: string };
   shoutId: string | null;
   commentId: string | null;
   isRead: boolean;
   timestamp: string;
   snippet?: string;
+  /** Present for the event_award_* types (feature 014). */
+  event?: {
+    title: string;
+    path: string;
+    prize_title: string;
+    reason: string | null;
+    can_claim: boolean;
+    /** The game already chosen for the award, if any. */
+    game_name?: string | null;
+  };
 }
 
 export interface PollOption {
@@ -134,4 +150,94 @@ export interface Shout {
   poll?: Poll;
   isDeleted?: boolean;
   isPinned?: boolean;
+}
+/* ───────────── Events platform (feature 014), contracts/events-api.md ───────────── */
+
+/** The phases a visible event can be in; draft and hidden are 404s. */
+export type EventPhase = 'active' | 'claiming';
+
+export interface EventOutcome {
+  label: string;
+  points: number;
+  weight: number;
+  jackpot: boolean;
+}
+
+export interface EventPrizeView {
+  prize_title: string;
+  cap_minor: number;
+  currency: string;
+}
+
+export interface EventChoice {
+  app_id: number;
+  app_url: string;
+  app_name: string | null;
+  price_minor: number | null;
+  price_currency: string | null;
+  price_unchecked: boolean;
+}
+
+export interface EventMe {
+  /** The Steam profile prizes are gifted to: steamcommunity.com/profiles/<steamID64>. */
+  steam_url: string | null;
+  points: number;
+  place: number | null;
+  next_milestone: { threshold: number; remaining: number } | null;
+  actions_left: number;
+  next_action_at: string | null;
+}
+
+export type EventAwardStatus = 'pending_choice' | 'chosen' | 'rejected' | 'delivered' | 'forfeited';
+
+export interface EventAward {
+  id: string;
+  status: EventAwardStatus;
+  prize_title: string;
+  cap_minor: number;
+  currency: string;
+  is_top_place: boolean;
+  choice: EventChoice | null;
+  reason: string | null;
+  forfeit_reason: string | null;
+  delivered_at: string | null;
+  can_choose: boolean;
+}
+
+export interface EventTopEntry {
+  place: number;
+  username: string;
+  points: number;
+}
+
+export interface EventPageState {
+  event: {
+    slug: string;
+    title: string;
+    description: string;
+    mechanic: string;
+    /** Key into web/events/frontends.ts; must match api/src/events/frontends.js. */
+    frontend: string | null;
+    phase: EventPhase;
+    dates: Record<'starts_at' | 'ends_at' | 'claim_ends_at', string | null>;
+    view: {
+      outcomes: EventOutcome[];
+      allowance: { per_period: number; period: string };
+      milestones: (EventPrizeView & { threshold: number })[];
+      top_prizes: (EventPrizeView & { rank: number })[];
+    };
+  };
+  eligibility: { eligible: boolean; reasons: string[] };
+  me: EventMe | null;
+  top: EventTopEntry[];
+  awards: EventAward[];
+  gifting_profile_url: string | null;
+  server_now: string;
+}
+
+export interface EventActResult {
+  result: { outcome_index: number; label: string; points: number; jackpot: boolean };
+  replayed: boolean;
+  me: EventMe;
+  server_now: string;
 }

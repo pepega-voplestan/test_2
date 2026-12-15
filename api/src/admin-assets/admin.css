@@ -1,0 +1,26 @@
+/* Loaded by AdminJS (admin.js → assets.styles). */
+
+/* Record action header: the title and the action buttons share one flex row that never wraps, so
+   with several custom actions the buttons ran past the edge and over the title. Let it wrap. */
+.adminjs_ActionHeader > .adminjs_Box:last-child {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 12px;
+  column-gap: 16px;
+}
+.adminjs_ActionHeader > .adminjs_Box:last-child > .adminjs_Box:first-child {
+  flex: 0 0 auto;
+}
+.adminjs_ActionHeader > .adminjs_Box:last-child > .adminjs_Box:last-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.adminjs_ActionHeader > .adminjs_Box:last-child > .adminjs_Box:last-child > .adminjs_Box {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.adminjs_ActionHeader .adminjs_ButtonGroupItem {
+  margin: 0 !important;
+}

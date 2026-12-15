@@ -28,7 +28,7 @@ TypeScript + BullMQ + Redis. Separate Docker container, connects to same Postgre
 workers/src/
 ├── index.ts        # Starts workers, scheduler, Bull Board on port 3001
 ├── db.ts, redis.ts, queues.ts, scheduler.ts
-├── helpers/        # reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts
+├── helpers/        # reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts, event-eligibility.ts, event-locks.ts
 ├── scripts/
 │   └── preview-expiry.ts   # dry-run entry point for both retention sweeps
 └── jobs/
@@ -37,7 +37,8 @@ workers/src/
     ├── original-downgrade.ts
     ├── media-reclaim.ts
     ├── image-variant-expiry.ts
-    └── video-expiry.ts
+    ├── video-expiry.ts
+    └── event-phase.ts
 ```
 
 | Job | Schedule | Action |
@@ -48,6 +49,7 @@ workers/src/
 | `media-reclaim` | 03:00 UTC daily | Reclaim files for media no display surface can reach (currently: never-published uploads past `MEDIA_UNPUBLISHED_GRACE_DAYS`) |
 | `image-variant-expiry` | 04:00 UTC daily | Remove `1600.webp` for still images older than 7 days |
 | `video-expiry` | 04:30 UTC daily | Remove `original.mp4` older than 30 days |
+| `event-phase` | every minute | Per started event (feature 014): at `ends_at` fix awards — eligibility re-checked, top places then the highest reached milestone, an out-of-stock prize falls back to the next lower milestone that has stock; every award starts `pending_choice` and gets an `event_award_pending` notification with `payload: { event_award_id }` — and set `awards_fixed_at`. At `claim_ends_at` forfeit every live award (`claim_expired`, stock returned, no notification) and set `unclaimed_forfeited_at`; the event is then hidden. Markers make reruns no-ops; holds the event's evfix lock |
 
 ### Original-quality downgrade sweep
 

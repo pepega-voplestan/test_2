@@ -29,7 +29,10 @@ vi.mock("adminjs", () => {
   class ComponentLoader {
     add(name, path) { return name; }
   }
-  return { default: AdminJS, ComponentLoader };
+  class ValidationError extends Error {
+    constructor(propertyErrors) { super("ValidationError"); this.propertyErrors = propertyErrors; }
+  }
+  return { default: AdminJS, ComponentLoader, ValidationError };
 });
 
 vi.mock("@adminjs/express", () => ({

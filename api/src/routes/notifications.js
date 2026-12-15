@@ -3,6 +3,7 @@ import { prisma } from "../db.js";
 import { requireAuth } from "../auth.js";
 import { asyncHandler, utcTimestamp } from "../helpers/common.js";
 import { buildSnippet } from "../helpers/mentions.js";
+import { eventPayloadOf, eventNotificationPart, loadNotificationAwards } from "../events/notify.js";
 
 const router = Router();
 
@@ -38,18 +39,26 @@ router.get("/notifications", requireAuth, asyncHandler(async (req, res) => {
     take: limit,
   });
 
-  const notifications = rows.map(n => ({
-    id: n.id,
-    type: n.type,
-    actor: { id: n.actor_id, name: n.actor.username, avatar: n.actor.avatar },
-    shoutId: n.shout_id,
-    commentId: n.comment_id,
-    isRead: !!n.is_read,
-    timestamp: utcTimestamp(n.created_at),
-    snippet: n.comment
-      ? buildSnippet(n.comment.content)
-      : buildSnippet(n.shout?.content ?? "", { spoiler: n.shout?.visibility_tag || false }),
-  }));
+  const awards = await loadNotificationAwards(prisma, rows);
+  const now = new Date();
+
+  const notifications = rows.map(n => {
+    const payload = eventPayloadOf(n);
+    const award = payload ? awards.get(payload.event_award_id) : undefined;
+    return {
+      id: n.id,
+      type: n.type,
+      actor: { id: n.actor_id, name: n.actor.username, avatar: n.actor.avatar },
+      shoutId: n.shout_id,
+      commentId: n.comment_id,
+      isRead: !!n.is_read,
+      timestamp: utcTimestamp(n.created_at),
+      snippet: n.comment
+        ? buildSnippet(n.comment.content)
+        : buildSnippet(n.shout?.content ?? "", { spoiler: n.shout?.visibility_tag || false }),
+      ...(award ? { event: eventNotificationPart(award, now, payload) } : {}),
+    };
+  });
 
   // If we got a full page, there may be more — return the cursor for the next request
   const nextCursor = rows.length === limit ? utcTimestamp(rows[rows.length - 1].created_at) : null;

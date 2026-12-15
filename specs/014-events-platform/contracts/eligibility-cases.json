@@ -1,0 +1,170 @@
+{
+ "description": "Shared eligibility cases. Loaded by api/tests/unit/event-eligibility.test.js and workers/tests/event-eligibility.test.ts; both implementations must give the same answer. Conditions: banned (always), registered_before (user.created_at must be strictly before it, a plain timestamp comparison), min_shouts (all of the user's non-deleted shouts). Dates are ISO; 'now' is the evaluation instant.",
+ "now": "2027-01-03T00:00:00Z",
+ "cases": [
+  {
+   "name": "no conditions",
+   "eligibility": {},
+   "user": {
+    "created_at": "2026-11-01T00:00:00Z",
+    "is_banned": 0
+   },
+   "shouts": [],
+   "expected": {
+    "eligible": true,
+    "reasons": []
+   }
+  },
+  {
+   "name": "banned is always ineligible",
+   "eligibility": {},
+   "user": {
+    "created_at": "2026-11-01T00:00:00Z",
+    "is_banned": 1
+   },
+   "shouts": [],
+   "expected": {
+    "eligible": false,
+    "reasons": [
+     "banned"
+    ]
+   }
+  },
+  {
+   "name": "registered on the cutoff is too late",
+   "eligibility": {
+    "registered_before": "2026-12-01T00:00:00+03:00"
+   },
+   "user": {
+    "created_at": "2026-11-30T21:00:00Z",
+    "is_banned": 0
+   },
+   "shouts": [],
+   "expected": {
+    "eligible": false,
+    "reasons": [
+     "registered_too_late"
+    ]
+   }
+  },
+  {
+   "name": "registered one ms before the cutoff",
+   "eligibility": {
+    "registered_before": "2026-12-01T00:00:00+03:00"
+   },
+   "user": {
+    "created_at": "2026-11-30T20:59:59.999Z",
+    "is_banned": 0
+   },
+   "shouts": [],
+   "expected": {
+    "eligible": true,
+    "reasons": []
+   }
+  },
+  {
+   "name": "deleted shouts do not count",
+   "eligibility": {
+    "min_shouts": 1
+   },
+   "user": {
+    "created_at": "2026-11-01T00:00:00Z",
+    "is_banned": 0
+   },
+   "shouts": [
+    {
+     "created_at": "2026-11-05T00:00:00Z",
+     "is_deleted": 1
+    }
+   ],
+   "expected": {
+    "eligible": false,
+    "reasons": [
+     "not_enough_shouts"
+    ]
+   }
+  },
+  {
+   "name": "registered after the cutoff",
+   "eligibility": {
+    "registered_before": "2026-12-01T00:00:00+03:00"
+   },
+   "user": {
+    "created_at": "2026-12-10T00:00:00Z",
+    "is_banned": 0
+   },
+   "shouts": [],
+   "expected": {
+    "eligible": false,
+    "reasons": [
+     "registered_too_late"
+    ]
+   }
+  },
+  {
+   "name": "enough non-deleted shouts, any date",
+   "eligibility": {
+    "min_shouts": 2
+   },
+   "user": {
+    "created_at": "2026-11-01T00:00:00Z",
+    "is_banned": 0
+   },
+   "shouts": [
+    {
+     "created_at": "2026-11-05T00:00:00Z",
+     "is_deleted": 0
+    },
+    {
+     "created_at": "2027-01-02T00:00:00Z",
+     "is_deleted": 0
+    }
+   ],
+   "expected": {
+    "eligible": true,
+    "reasons": []
+   }
+  },
+  {
+   "name": "too few shouts",
+   "eligibility": {
+    "min_shouts": 2
+   },
+   "user": {
+    "created_at": "2026-11-01T00:00:00Z",
+    "is_banned": 0
+   },
+   "shouts": [
+    {
+     "created_at": "2026-11-05T00:00:00Z",
+     "is_deleted": 0
+    }
+   ],
+   "expected": {
+    "eligible": false,
+    "reasons": [
+     "not_enough_shouts"
+    ]
+   }
+  },
+  {
+   "name": "both conditions fail",
+   "eligibility": {
+    "registered_before": "2026-12-01T00:00:00+03:00",
+    "min_shouts": 1
+   },
+   "user": {
+    "created_at": "2026-12-10T00:00:00Z",
+    "is_banned": 0
+   },
+   "shouts": [],
+   "expected": {
+    "eligible": false,
+    "reasons": [
+     "registered_too_late",
+     "not_enough_shouts"
+    ]
+   }
+  }
+ ]
+}

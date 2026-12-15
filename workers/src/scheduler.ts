@@ -5,6 +5,7 @@ import {
   mediaReclaimQueue,
   imageVariantExpiryQueue,
   videoExpiryQueue,
+  eventPhaseQueue,
 } from "./queues.js";
 
 export async function registerScheduledJobs(): Promise<void> {
@@ -55,6 +56,9 @@ export async function registerScheduledJobs(): Promise<void> {
     { pattern: "30 4 * * *" },
     { name: "run", data: {} }
   );
+
+  // Events platform: award fixing / forfeit, and the email outbox — every minute.
+  await eventPhaseQueue.upsertJobScheduler("event-phase-tick", { pattern: "* * * * *" }, { name: "run", data: {} });
 
   console.log("[Scheduler] Registered scheduled jobs");
 }

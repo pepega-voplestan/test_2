@@ -24,13 +24,16 @@ model User {
   shoutLikes            ShoutLike[]
   comments              Comment[]
   commentLikes          CommentLike[]
-  receivedNotifications Notification[] @relation("ReceivedNotifications")
-  sentNotifications     Notification[] @relation("SentNotifications")
-  ignoredByMe           IgnoredUser[]  @relation("IgnoredByUser")
-  ignoredByOthers       IgnoredUser[]  @relation("IgnoredTarget")
+  receivedNotifications Notification[]     @relation("ReceivedNotifications")
+  sentNotifications     Notification[]     @relation("SentNotifications")
+  ignoredByMe           IgnoredUser[]      @relation("IgnoredByUser")
+  ignoredByOthers       IgnoredUser[]      @relation("IgnoredTarget")
   socials               Social[]
   gifFavorites          GifFavorite[]
   userGifs              UserGif[]
+  eventParticipants     EventParticipant[]
+  eventActions          EventAction[]
+  eventAwards           EventAward[]
 
   @@index([username(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_users_username_trgm")
   @@map("users")
@@ -304,6 +307,9 @@ model Notification {
   type       String // 'mention'; future: 'shout_like', 'comment_like'
   shout_id   String?
   comment_id String?
+  /// Type-specific data. The event_award_* types (feature 014) store { event_award_id },
+  /// plus the reason as sent for rejected/forfeited.
+  payload    Json?
   is_read    Int      @default(0)
   created_at DateTime @default(now())
 
@@ -314,4 +320,126 @@ model Notification {
 
   @@index([user_id, is_read, created_at], name: "idx_notifications_user_unread")
   @@map("notifications")
+}
+
+/**
+ * ───────────── Events platform (feature 014) ─────────────
+ * Every jsonb column is written only through its Zod schema (helpers/validation.js,
+ * or the mechanic / prize-kind module). Nothing here is ever hard-deleted.
+ */
+
+model Event {
+  id                     String    @id @default(uuid())
+  slug                   String    @unique
+  title                  String
+  description            String    @default("")
+  mechanic               String
+  frontend               String? // null → generic page; otherwise one of FRONTENDS (events/frontends.js)
+  starts_at              DateTime? // null or in the future → draft
+  ends_at                DateTime?
+  claim_ends_at          DateTime?
+  game_config            Json      @default("{}") // frozen once starts_at has passed
+  eligibility            Json      @default("{}")
+  gifting_profile_url    String?
+  top_list_size          Int       @default(10)
+  awards_fixed_at        DateTime?
+  unclaimed_forfeited_at DateTime?
+  created_at             DateTime  @default(now())
+  updated_at             DateTime  @default(now()) @updatedAt
+
+  prizes       EventPrize[]
+  participants EventParticipant[]
+  actions      EventAction[]
+  awards       EventAward[]
+
+  @@map("events")
+}
+
+model EventPrize {
+  id              String    @id @default(uuid())
+  event_id        String
+  kind            String
+  title           String
+  quantity        Int?
+  remaining       Int?
+  price_cap_minor Int
+  currency        String    @default("EUR")
+  award_rule      Json
+  meta            Json      @default("{}")
+  retired_at      DateTime?
+  created_at      DateTime  @default(now())
+
+  event  Event        @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  awards EventAward[]
+
+  @@index([event_id])
+  @@map("event_prizes")
+}
+
+model EventParticipant {
+  id                String    @id @default(uuid())
+  event_id          String
+  user_id           String
+  steam_id          String // steamID64 from the profiles/ link; one Steam account per event
+  points            Int       @default(0)
+  reached_points_at DateTime?
+  state             Json      @default("{}")
+  kind_data         Json      @default("{}")
+  last_action_at    DateTime?
+  joined_at         DateTime  @default(now())
+
+  event Event @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user  User  @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([event_id, user_id])
+  @@unique([event_id, steam_id])
+  @@index([event_id, points(sort: Desc), reached_points_at])
+  @@map("event_participants")
+}
+
+model EventAction {
+  id              String   @id @default(uuid())
+  event_id        String
+  user_id         String
+  kind            String
+  idempotency_key String
+  period_key      String
+  points_delta    Int
+  input           Json     @default("{}")
+  result          Json
+  created_at      DateTime
+
+  event  Event        @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user   User         @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  awards EventAward[]
+
+  @@unique([event_id, user_id, idempotency_key])
+  @@index([event_id, user_id, period_key])
+  @@map("event_actions")
+}
+
+model EventAward {
+  id             String    @id @default(uuid())
+  event_id       String
+  user_id        String
+  prize_id       String
+  action_id      String?
+  status         String // pending_choice | chosen | rejected | delivered | forfeited
+  choice         Json?
+  target         Json      @default("{}")
+  reason         String?
+  forfeit_reason String? // claim_expired | admin
+  delivered_at   DateTime?
+  created_at     DateTime  @default(now())
+  updated_at     DateTime  @default(now()) @updatedAt
+
+  event  Event        @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user   User         @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  prize  EventPrize   @relation(fields: [prize_id], references: [id], onDelete: Restrict)
+  action EventAction? @relation(fields: [action_id], references: [id], onDelete: Restrict)
+
+  @@index([event_id, status])
+  @@index([event_id, user_id])
+  @@index([prize_id])
+  @@map("event_awards")
 }

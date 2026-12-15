@@ -58,6 +58,13 @@ All prefixed `/api/v1/`. Auth = session cookie required. Full spec at `/api/docs
 | PATCH | `/notifications/read-batch` | Yes | Mark batch as read (max 50 ids) |
 | POST | `/users/:id/ignore` | Yes | Ignore user (max 3 total) |
 | POST | `/polls/:pollId/vote` | Yes | `{ optionIds: string[] }` — one-time, 400 on re-vote |
+| GET | `/events/:slug` | Yes | Event page state (feature 014): event (incl. `frontend`) + view, eligibility, `me` (incl. `steam_url`), top list, own awards, `server_now` |
+| POST | `/events/:slug/join` | Yes | `{ steam_url }` — join with a `steamcommunity.com/profiles/<steamID64>` link (`active` only; eligibility checked); 409 «Этот профиль Steam уже участвует» when the steamID64 is already in the event |
+| PUT | `/events/:slug/steam-profile` | Yes | `{ steam_url }` — change one's own link (`active` only; after that only the admin can); 404 if not joined |
+| POST | `/events/:slug/act` | Yes | One mechanic action (e.g. a wheel spin) with an `idempotency_key`; requires having joined; a replay returns the stored result with `replayed: true` |
+| PUT | `/events/:slug/awards/:id/choice` | Yes | Choose / replace an award's game (`claiming` only; any live status: `pending_choice`, `chosen`, `rejected`) |
+
+**Event routes (feature 014)** — full contract in `specs/014-events-platform/contracts/events-api.md`. Guests get 401 before any lookup. The slug is the only address (web `/:slug` and `/events/:slug` both call `GET /events/:slug`). Phases come from three dates (`api/src/events/gate.js` `getPhase`): `draft` (`starts_at` empty or ahead) → `active` (until `ends_at`) → `claiming` (until `claim_ends_at`) → `hidden`. `draft` and `hidden` answer 404; a visible event in the wrong phase answers `410 { error, phase }`. There is no status, publish or cancel: an event goes live by itself, so every admin save that sets `starts_at` runs `validateReadiness`. The Steam link is parsed by `steamProfileBodySchema` / `parseSteamProfileLink` in `helpers/validation.js` (`/id/` links are refused with a hint); `requirePhase` re-reads the event inside the transaction. POST/PUT event routes share an in-memory limiter (100 per 10 min per user; guests are skipped; nothing stores an IP). Zod errors use the Russian `ruErrorMap` from `helpers/validation.js`.
 
 ## Admin Panel
 
@@ -73,6 +80,11 @@ Generate htpasswd: `docker run --rm httpd:alpine htpasswd -nbB admin_username YO
 | Медиа (Media) | Read-only |
 | Объявления (Announcements) | Create (auto-soft-deletes previous), soft-delete |
 | Настройки (Settings) | Edit key-value settings (e.g. `registration_open`) |
+| События (Events, feature 014) | Create/edit (title, description, slug, `frontend` select, dates). After the start the slug and passed dates are frozen and dates cannot move into the past, except that an `ends_at` up to 5 minutes in the past is clamped to the DB clock (`STOP_NOW_TOLERANCE_MS`, "stop now"). «Настроить» (one descriptor-driven editor before and after the start: rules/`game_config` (frozen after the start), prizes (after the start: only a higher cap, more stock or a new title), «Участие» (`top_list_size`, `gifting_profile_url`), «Условия участия»). «Очередь призов» (live awards by cap; check the live Steam price before «Подарено») |
+| Выданные призы (EventAward) | «Подарено» (needs a chosen game), «Отклонить» (reason; the user re-picks), «Аннулировать» (any live award; reason; `forfeit_reason = admin`; stock returned; notified), «Сменить профиль Steam» (updates the participant and every live award's target; 409 on a steamID64 already in the event). All but the last only while `claiming` |
+| Участники, Призы, Ходы | Read-only (prizes are retired, never deleted) |
+
+Event admin code: `admin-event-resources.js` (resources, the Event before hook, `EVENT_TRANSLATIONS` — AdminJS v7 takes action and resource labels from `locale.translations`, not `label`), `admin-event-actions.js` (rules: `configureEvent`, `prepareEventSave`, `eventQueue`; handlers wrapped in `guarded`), and the `admin-event-editor/queue/reason.jsx` components.
 
 **Custom dashboard**: analytics with 1/7/30/90/all-time filters — key metrics, top creators bar chart, timeline charts for shouts/comments/likes/registrations.
 
@@ -107,13 +119,13 @@ Single shared `EventSource` in `SSEContext.tsx`. All consumers subscribe via `su
 
 | Event | Payload | Trigger |
 |-------|---------|---------|
-| `notification` | `{ id, type, actor, shoutId, commentId, isRead, timestamp, snippet }` | @mention or reply |
+| `notification` | `{ id, type, actor, shoutId, commentId, isRead, timestamp, snippet, event? }` | @mention, reply, or an event award change (sent after commit by the event notifier) |
 
 SSE real-time updates only apply to the `new` tab. Popular and announcements tabs load on demand.
 
 ## Notification System
 
-**Types:** `mention` (user @mentioned in shout/comment), `reply` (comment on your shout not already a mention; OR sent to the author of a directly-quoted comment via `replyToId`).
+**Types:** `mention` (user @mentioned in shout/comment), `reply` (comment on your shout not already a mention; OR sent to the author of a directly-quoted comment via `replyToId`), and the event types `event_award_pending`, `event_award_rejected`, `event_award_delivered`, `event_award_forfeited` (feature 014). Event notifications come from the system account «Администрация» and carry `event: { title, path: "/<slug>", prize_title, reason, can_claim, game_name }` (`eventNotificationPart` in `api/src/events/notify.js`, shared by SSE and `GET /notifications`). The row stores `payload` jsonb `{ event_award_id }` (plus `reason` for rejected/forfeited, kept as sent because a re-pick clears the award's reason), one Zod shape per type in `notificationPayloadSchemas`; there is no FK, awards are batch-loaded, and a missing award just drops the `event` part.
 
 **Lifecycle:**
 - Created in `routes/shouts.js` (mention in new shouts) and `routes/comments.js` (mention + reply).
@@ -170,7 +182,7 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 - Index: `(email, purpose, used)`
 
 **Notification** (`notifications`)
-- `id`, `user_id`→users (CASCADE, recipient), `actor_id`→users (CASCADE), `type` (mention|reply), `shout_id`→shouts (SET NULL on delete)?, `comment_id`→comments (SET NULL on delete)?, `is_read`, `created_at`
+- `id`, `user_id`→users (CASCADE, recipient), `actor_id`→users (CASCADE), `type` (mention|reply|event_award_*), `shout_id`→shouts (SET NULL on delete)?, `comment_id`→comments (SET NULL on delete)?, `payload` jsonb? (event types), `is_read`, `created_at`
 - Index: `(user_id, is_read, created_at)` — efficient unread fetch
 - Hard-deleted after 14 days
 
@@ -194,6 +206,18 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 - `id`, `user_id`→users (CASCADE), `type` (steam|playstation|xbox|battlenet|epicgames|retroachievements|exophase|backloggd|youtube|myshows|telegram|x|discord|boosty), `url`, `display_name` (default ""), `created_at`, `updated_at`
 - UNIQUE `(user_id, type)` — one per platform per user; index `(user_id)`
 
+**Events platform (feature 014)** — full model in `specs/014-events-platform/data-model.md`. All FKs are `Restrict` (nothing is hard-deleted).
+- **Event** (`events`): `slug` (UNIQUE; reserved site paths and `admin*`/`workers*` prefixes refused), `mechanic` (flat registry `getMechanic(name)`), `frontend` (null or a name in `api/src/events/frontends.js` `FRONTENDS`), dates `starts_at`, `ends_at`, `claim_ends_at` (no status — a row without a past `starts_at` is a draft); JSON `game_config`, `eligibility` (`registered_before` — strict `users.created_at <` — and `min_shouts` over non-deleted shouts); `gifting_profile_url`, `top_list_size` (0..50, 0 hides the list); `awards_fixed_at`, `unclaimed_forfeited_at` set by the phase job. Time zone is the constant `EVENT_TIMEZONE = "Europe/Moscow"` (`api/src/events/time.js`)
+- **EventPrize** (`event_prizes`): `kind` (e.g. `steam_gift`), `title`, `quantity`/`remaining` (`remaining` = quantity − non-forfeited awards; every forfeit returns its unit), `price_cap_minor` + `currency`, `award_rule` (JSON: milestone or top place), `retired_at`
+- **EventParticipant** (`event_participants`): UNIQUE `(event_id, user_id)` and `(event_id, steam_id)` (a P2002 on it becomes the 409); `steam_id` (steamID64), `kind_data` (`{ steam: { url } }`), `points`, `reached_points_at` (tie-break), `state`
+- **EventAction** (`event_actions`): one mechanic move; UNIQUE `(event_id, user_id, idempotency_key)`, `period_key` (per-day/period limit), `points_delta`, `result`
+- **EventAward** (`event_awards`): `status` (pending_choice|chosen|rejected|delivered|forfeited), `choice` (game JSON), `target` (Steam profile), `reason`, `forfeit_reason` (claim_expired|admin), `delivered_at`
+- No audit log and no email outbox: event notifications are in-app only.
+- The 014 migration also creates the system user «Администрация» (`00000000-0000-4000-8000-000000000001`) and seeds the draft event `winter-sale-2026` (frontend `winter-wheel`, page `/winter-sale-2026`) with no dates; it goes live once an admin sets ready dates
+- **SC-003 audit**: the SQL that lists over-allowance actions or actions at/after `ends_at` is in `specs/014-events-platform/quickstart.md` (scenario 7)
+
+**Event concurrency**: advisory locks always in the order evfix (event) → evp (participant); the Steam uniqueness is the DB unique index, not a lock. `act` holds evfix shared, award fixing holds it exclusive. The clock is `clock_timestamp()` read after the locks, and the idempotency lookup comes before the phase check.
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -209,7 +233,7 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 | `ORIGINAL_QUALITY_MAX_BYTES` | `10485760` (10MB) | Max size for original-quality JPG/PNG uploads; also the media upload limit |
 | `ORIGINAL_QUALITY_WINDOW_HOURS` | `24` | Hours a JPG/PNG is served losslessly before auto-downgrade to WebP |
 | `AVATAR_PATH` | `/data/avatars` | Uploaded avatar directory (separate from media) |
-| `RESEND_API_KEY` | — | Resend SMTP key (falls back to console log if unset) |
+| `RESEND_API_KEY` | — | Resend key (API account emails only); falls back to console log if unset |
 | `EMAIL_FROM` | — | Sender address (e.g. `"Вопли <noreply@vopley.net>"`) |
 | `ANNOUNCEMENTS_SECRET` | — | Required to post announcements |
 | `ADMIN_EMAIL` | — | Admin panel login |

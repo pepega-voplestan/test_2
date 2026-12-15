@@ -14,6 +14,8 @@ import pollsRouter from "./polls.js";
 import socialsRouter from "./socials.js";
 import searchRouter from "./search.js";
 import gifsRouter from "./gifs.js";
+import eventsRouter from "./events.js";
+import { fetchAppDetails } from "../helpers/steam.js";
 
 const steamCache = new Map();
 const STEAM_CACHE_TTL = 60 * 60 * 1000; // 1 hour
@@ -47,10 +49,7 @@ export function mountRoutes(app) {
     }
 
     try {
-      const url = `https://store.steampowered.com/api/appdetails?appids=${appId}&l=russian`;
-      const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
-      if (!response.ok) throw new Error(`Steam API returned ${response.status}`);
-      const data = await response.json();
+      const data = await fetchAppDetails(appId);
       steamCache.set(appId, { data, ts: Date.now() });
       res.json(data);
     } catch (err) {
@@ -73,4 +72,6 @@ export function mountRoutes(app) {
   app.use("/api/v1", socialsRouter);
   app.use("/api/v1", searchRouter);
   app.use("/api/v1", gifsRouter);
+  // Only paths with a segment after /events/: the bare GET /api/v1/events is the SSE stream above (R1).
+  app.use("/api/v1", eventsRouter);
 }

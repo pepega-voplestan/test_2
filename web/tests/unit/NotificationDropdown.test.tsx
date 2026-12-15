@@ -206,3 +206,46 @@ describe('NotificationDropdown — closing the donation modal preserves state (U
     expect(screen.getByText('Объявления').className).toContain('border-b-2');
   });
 });
+
+describe('NotificationDropdown — event award notifications (feature 014)', () => {
+  beforeEach(() => {
+    stubAnnouncementsFetch([]);
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    history.replaceState(null, '', '/');
+  });
+
+  const event = { title: 'Зима', path: '/winter-sale-2026', prize_title: 'Игра до 5 €', reason: null as string | null, can_claim: true, game_name: null as string | null };
+  function withEvent(type: string, over: Partial<typeof event> = {}) {
+    mockUseNotifications.mockReturnValue({
+      ...baseNotificationsContext(),
+      sortedNotifications: [{
+        id: 'e1', type, actor: { id: 'sys', name: 'Администрация', avatar: '' },
+        shoutId: null, commentId: null, isRead: false, timestamp: new Date().toISOString(),
+        event: { ...event, ...over },
+      }],
+    });
+    render(<NotificationDropdown />);
+    fireEvent.click(screen.getByTitle('Уведомления'));
+  }
+
+  it.each([
+    ['event_award_pending', {}, 'Вы выиграли «Игра до 5 €» в событии «Зима». Выберите игру'],
+    ['event_award_pending', { can_claim: false }, 'Вы выиграли «Игра до 5 €» в событии «Зима», но выбрать игру уже нельзя'],
+    ['event_award_pending', { game_name: 'Portal' }, 'Вы выиграли «Игра до 5 €» в событии «Зима». Игра: «Portal»'],
+    ['event_award_rejected', { reason: 'Нет в регионе' }, 'Выбор для «Игра до 5 €» отклонён. Причина: Нет в регионе. Выберите другую игру'],
+    ['event_award_delivered', {}, 'Подарок «Игра до 5 €» отправлен в Steam'],
+    ['event_award_forfeited', { reason: 'Нарушение правил' }, 'Приз «Игра до 5 €» аннулирован. Причина: Нарушение правил'],
+  ])('%s renders its Russian text', (type, over, text) => {
+    withEvent(type, over);
+    expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it('a click navigates to the event path', () => {
+    withEvent('event_award_delivered');
+    fireEvent.click(screen.getByText(/отправлен в Steam/));
+    expect(window.location.pathname).toBe('/winter-sale-2026');
+  });
+});

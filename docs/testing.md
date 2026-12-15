@@ -18,16 +18,17 @@ Run sequentially.
 
 - `setup.js` — globalSetup: requires `TEST_DATABASE_URL`; runs `prisma migrate reset --force` against PostgreSQL test DB; writes temp `.env.test`
 - `env.js` — setupFiles: loads `.env.test` into `process.env`
-- `helpers.js` — `getApp()` (lazy import), `request()` (supertest), `authenticatedAgent(user)` (session cookie), `cleanDb()`, `disconnectDb()`
-- `fixtures/index.js` — `createUser()`, `createShout()`, `createComment()`, `createPoll()`, `createPollVote()`, `createIgnoredUser()`, `createSocial()`. Users have `_rawPassword` for auth in tests.
+- `helpers.js` — `getApp()` (lazy import), `request()` (supertest), `authenticatedAgent(user)` (session cookie), `cleanDb()` (keeps the system account «Администрация», which comes from a migration), `disconnectDb()`
+- `fixtures/index.js` — `createUser()`, `createShout()`, `createComment()`, `createPoll()`, `createPollVote()`, `createIgnoredUser()`, `createSocial()`, and for events `createEvent()` (active now), `createPrize()`, `createParticipant()` (unique `steam_id` from `nextSteamId()`, `profiles/` URL via `steamProfileUrl()`), `createAward()`; `createNotification()` takes an optional `payload`. Users have `_rawPassword` for auth in tests.
 
 **Mocked in tests:** `email.js` (no-op), `sse.js` (no-op, prevents heartbeat leak), `admin.js` (no-op, skips AdminJS init)
 
 **Coverage:** v8, `src/**/*.js`, excludes `server.js`/`swagger.js`, reports to `api/coverage/`
 
 **Test suites:**
-- `unit/` — auth, admin, common, email, media, mentions, socials, sse, validation, app.setup
-- `integration/` — health, auth, shouts, comments, likes, announcements, notifications, feed, upload, users, polls, socials, index
+- `unit/` — auth, admin, common, email, media, mentions, socials, sse, validation, app.setup; events: admin-events, event-award-transitions, event-eligibility, event-gate, event-points-mechanic, steam-price, steam-store-url
+- `integration/` — health, auth, shouts, comments, likes, announcements, notifications, feed, upload, users, polls, socials, gifs, ignored-users, index; events: `events-*.test.js` (play — incl. join validation and the shared-profile 409 —, choice, admin, concurrency, eligibility, notifications — payload with and without a loadable award —, rate-limit, seed, sse-unaffected)
+- **Eligibility cases** live in `specs/014-events-platform/contracts/eligibility-cases.json` and drive both `unit/event-eligibility.test.js` and the worker's `event-eligibility.test.ts`, so API and worker cannot drift. Add a case there, not in either test. The conditions are `registered_before` (strict timestamp compare against `users.created_at`; registering exactly at the cutoff is too late) and `min_shouts` (non-deleted shouts of any date), plus not banned.
 
 ## Web Tests (`web/`)
 
@@ -35,7 +36,7 @@ jsdom + @testing-library/react.
 
 - `tests/helpers.tsx` — `renderWithProviders()` wraps all context providers
 - Context tests (co-located): AuthContext, ThemeContext, NotificationsContext, ContentPreferencesContext, IgnoredUsersContext
-- Hook tests (co-located): useRoute (hash routing), useSSE (reconnect, backoff 1s→30s), useMentionUsers (lazy load, module-level cache)
+- Hook tests (co-located): useRoute (path routing, event routes), useSSE (reconnect, backoff 1s→30s), useMentionUsers (lazy load, module-level cache)
 - Unit: `effectiveLength.test.ts` — char counting, mention normalization (`@[name:id]`→`@name`), spoiler stripping (`||…||`), newline cost (40 chars each)
 - Coverage: `components/**`, `context/**`, `hooks/**`
 
@@ -43,12 +44,13 @@ jsdom + @testing-library/react.
 
 ## Workers Tests (`workers/tests/`)
 
-Vitest, no jsdom. Every job takes its dependencies by injection (`db`, `fileSystem`, clock, grace periods), so the suite needs neither PostgreSQL nor Redis — the fakes are plain in-memory objects, including a `dirs`-backed filesystem and an `updateMany` that reproduces Prisma's compare-and-set semantics.
+Vitest, no jsdom. `npm test` needs `TEST_DATABASE_URL` (same test DB as the API): `tests/setup-db.ts` runs `prisma migrate reset` with the API's schema, and files run one at a time (`fileParallelism: false`). Only the event jobs use the DB — advisory locks and atomic stock can't be faked. The media jobs take their dependencies by injection (`db`, `fileSystem`, clock, grace periods), so their tests need neither PostgreSQL nor Redis — the fakes are plain in-memory objects, including a `dirs`-backed filesystem and an `updateMany` that reproduces Prisma's compare-and-set semantics.
 
 - `original-downgrade.test.ts` — the 24h original-quality sweep
 - `reclaim.test.ts` — the shared removal mechanism: survivor verification, marker-before-unlink ordering, dry run, concurrent-modification
 - `media-refs.test.ts` — what protects media from reclaim, including the personal GIF library and ban-removed content
 - `media-reclaim.test.ts` — the daily never-published sweep, its protections, and cursor batching
+- `event-phase.test.ts`, `event-eligibility.test.ts` (feature 014; helpers in `event-db.ts`) — award fixing, forfeit at `claim_ends_at` with stock returned, eligibility parity
 
 `notification-cleanup` and `db-backup` are untested.
 

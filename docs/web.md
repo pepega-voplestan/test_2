@@ -34,13 +34,20 @@ web/
 │   ├── ContentPreferencesContext.tsx # useContentPreferences()
 │   ├── IgnoredUsersContext.tsx # useIgnoredUsers()
 │   └── CommentFeedContext.tsx  # useCommentFeed() — live comments sidebar buffer + SSE (feature 012)
+├── events/                     # Events platform (feature 014)
+│   ├── EventPage.tsx           # Route entry by slug: login prompt for guests, picks the front end by `event.frontend`, generic page when null
+│   ├── frontends.ts            # Registry front-end name → lazy component (`winter-wheel`); must match api/src/events/frontends.js
+│   ├── useEvent.ts             # Page state + server clock offset; act, join(steamUrl), changeSteamProfile, award choice; refetch on 404/410
+│   ├── sections.tsx            # Shared sections: header, eligibility, SteamProfileSection (join form / link), progress, countdown, top list, awards, safety note
+│   ├── EventNotFound.tsx       # «Не найдено»
+│   └── wheel/                  # WheelFrontend, WheelSpinner (SVG, imperative ref), slices.ts (geometry, landing rotation)
 ├── utils/
 │   ├── plural.ts               # Russian declension helpers
 │   ├── commentFeedPreview.ts   # previewText / hasAttachment for comments feed
 │   ├── commentFeedTime.ts      # relative Russian timestamps for comments feed
 │   └── renderContent.tsx       # InlineSpoiler + mention/URL render shared by comments feed; `blurred` option blurs everything except @mention links
 ├── hooks/
-│   ├── useRoute.ts             # Hash-based routing
+│   ├── useRoute.ts             # pushState path routing (old `#/…` URLs redirected); one `event` route for `/events/:slug` and any single segment shaped like a slug (`/winter-sale-2026`)
 │   ├── useSSE.ts               # Thin wrapper around SSEContext.subscribe
 │   ├── useScrollLock.ts        # Scroll lock utility (used by Lightbox, Header logout dialog, SearchDropdown)
 │   ├── useMentionUsers.ts      # Module-level singleton cache for mention list
@@ -49,7 +56,7 @@ web/
 ├── tests/
 │   ├── setup.ts                # DOM mocks (matchMedia, scrollTo)
 │   ├── helpers.tsx             # renderWithProviders()
-│   └── unit/                   # effectiveLength, plural, GalleryCarousel, Lightbox, PendingMediaStrip, useMediaAttachments, composerParity, ShoutFeed, ShoutPage, CommentFeed
+│   └── unit/                   # effectiveLength, plural, GalleryCarousel, Lightbox, PendingMediaStrip, useMediaAttachments, composerParity, ShoutFeed, ShoutPage, CommentFeed, NotificationDropdown, wheelSlices, wheelFrontend, eventPage, eventFrontends (server/web front-end list drift), …
 ├── public/                     # favicon.svg, manifest.json, robots.txt, sitemap.xml, social icons (steam.svg, xbox.svg, playstation.svg, epicgames.png, boosty.png, retroachievements.png, battlenet.webp, exophase-com-icon.png, backloggd-icon-filled-256.webp, myshows.png)
 ├── App.tsx, index.tsx, types.ts, index.html
 ├── vite.config.ts              # Dev proxy: /api and /media → localhost:3000
@@ -74,7 +81,8 @@ web/
 
 ## Architecture Notes (Frontend)
 
-- SPA with hash routing — no server-side route handling needed.
+- SPA with pushState path routing (`useRoute.ts`); nginx falls back to `index.html`, so no server-side route handling is needed. Old `#/…` links are redirected to clean paths.
+- **Events (feature 014)**: `/events/:slug` and `/:slug` render `web/events/EventPage.tsx`; a guest gets the login prompt without any request. `event.frontend` picks a front end from `frontends.ts`: null → the generic page («Сделать ход»), an unknown name → «Оформление события не найдено» plus `console.error`, never the generic page. A non-participant sees «Ссылка на ваш профиль Steam, куда дарить подарок» + «Участвовать» (`SteamProfileSection`, errors inline in the `ProfileSocials` style) and no act control; a participant can change the link only while `active`. `useEvent.act()` sends one `crypto.randomUUID()` idempotency key per press (kept on a network error so a retry replays, cleared on a server refusal) and does not update state; the front end calls `settle()` after its animation, so the wheel lands on the server's result before the page shows it. Countdowns use the server clock offset from `server_now`. All copy is Russian with plurals from `utils/plural.ts` (`POINT_FORMS`, `ATTEMPT_FORMS`).
 - **@mentions**: serialized as `@[username:userId]` tokens. `MentionInput.tsx` = contenteditable div, `@` opens dropdown of up to 5 matching users (client-side filtered from module-level cached list). `renderContent` in ShoutCard parses tokens → `#/profile/:id` links. User list lazy-fetched on first `@` via `GET /users/mentions`, cached for browser session.
 - **Comment quoting**: clicking "Reply" on a comment sets `replyToId` in the POST body. Backend attaches `reply_to` FK (self-referential, SET NULL on delete). `QuoteBlock` in ShoutCard renders quoted snippet with author; click scrolls to original. The quoted comment's author always receives a `reply` notification, independent of @mention logic.
 - **Embeds** (`extractEmbeds()` in ShoutCard): auto-detects URLs and renders inline. Platforms: **YouTube** (iframe, oEmbed, 5s timeout), **Twitter/X** (fxtwitter API, module-level `tweetCache`, shows author/text/photos/stats; image proxy via `pbs.fxtwitter.com`), **Steam** (server-side proxy `/steam/app/:appId`, module-level `steamCache`, shows name/description/price/recommendations in Russian), **Imgur** (direct images + pages + albums), **Coub** (iframe), **Tenor** (iframe), **Giphy** (iframe, multiple URL patterns). Rendered in URL order found in text.
@@ -82,7 +90,7 @@ web/
 - Content hidden by preferences: placeholder div (crossed-camera icon) rendered instead of removing from DOM — prevents layout jumps.
 - **Social links**: 14 platforms (steam, playstation, xbox, battlenet, epicgames, retroachievements, exophase, backloggd, youtube, myshows, telegram, x, discord, boosty), one per platform per user. Plain-text socials (Battle.net, Epic Games, Discord, Telegram) are stored as raw values; any social whose stored value isn't an `http(s)` URL renders as a copy-to-clipboard badge rather than a link.
 - Lightbox: drag-to-dismiss (vertical swipe + velocity), Escape, click-outside, scroll lock. Pointer events (unified mouse/touch). Pinch-to-zoom, scroll-to-zoom, pan when zoomed, double-tap/click to toggle zoom.
-- **`NotificationDropdown.tsx`**: bell icon + unread badge in Header; notifications as `<a>` elements (right-click open in new tab); actor avatar, text, snippet, relative timestamp; "mark all read" button; infinite scroll via `IntersectionObserver`.
+- **`NotificationDropdown.tsx`**: bell icon + unread badge in Header; notifications as `<a>` elements (right-click open in new tab); actor avatar, text, snippet, relative timestamp; "mark all read" button; infinite scroll via `IntersectionObserver`. Event award notifications (`event_award_*`) get their Russian text from `eventNotificationText()` (names the chosen game when `event.game_name` is set) and link to `event.path` (`/<slug>`).
 - **Collapsible pinned shout**: eye icon in ShoutCard owner header toggles collapse. State persisted in `localStorage` at `pinnedCollapsed:${shoutId}`; stale keys pruned on feed reset (when current pinned id changes); `unpin_shout` SSE clears the key immediately. `pinCollapsible={false}` (ShoutPage) renders the pin expanded without the collapse control and never writes the key — the stored preference only changes via an explicit click in the feed.
 - **Live comments feed (feature 012)**: auth-only header toggle before the bell opens a right sidebar (desktop 340px, overlays the right edge without shifting `main`; mobile ≤767px full overlay under the header; scrollbar on the left via `direction: rtl` on the scroller). Spec: `specs/012-comments-feed/`.
   - **Data**: buffer of the newest 100 comments, no pagination. Hydrates from `GET /api/v1/comments?limit=100&excludeMine=true&excludeMyShouts=true` (upsert-only merge; throttled to once per 60s, also on tab resume / `online`) and stays live via SSE. The viewer's own comments and comments on the viewer's shouts never enter the buffer (they already arrive as notifications): the server filters the listing, the client filters `new_comment` using the `shout` summary in the event (an event without it is ignored).

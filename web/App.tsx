@@ -3,6 +3,7 @@ import Header from './components/Header';
 import ShoutFeed, { FEED_SCROLL_STORAGE_KEY } from './components/ShoutFeed';
 import ProfilePage, { PROFILE_SCROLL_STORAGE_KEY } from './components/ProfilePage';
 import ShoutPage from './components/ShoutPage';
+import EventPage from './events/EventPage';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { SSEProvider } from './context/SSEContext';
@@ -22,7 +23,11 @@ const App: React.FC = () => {
   // scroll-restore (see ShoutFeed's / ProfilePage's own save/restore
   // effects): they position themselves in that case, and resetting here
   // first would fight it.
-  const routeKey = route.page === 'profile' ? route.userId : route.page === 'shout' ? route.shoutId : '';
+  const routeKey =
+    route.page === 'profile' ? route.userId
+    : route.page === 'shout' ? route.shoutId
+    : route.page === 'event' ? route.slug
+    : '';
   useEffect(() => {
     const feedPending = route.page === 'feed' && sessionStorage.getItem(FEED_SCROLL_STORAGE_KEY);
     const profilePending = route.page === 'profile' && sessionStorage.getItem(PROFILE_SCROLL_STORAGE_KEY);
@@ -57,7 +62,7 @@ const App: React.FC = () => {
         <IgnoredUsersProvider>
         <CommentFeedProvider>
         <NotificationsProvider>
-          <div className="min-h-screen font-sans bg-th-page transition-colors">
+          <div className="app-shell min-h-screen font-sans bg-th-page transition-colors">
             <Header />
 
             <main className="flex justify-center max-w-[1200px] mx-auto px-4 pb-20 pt-6 gap-8">
@@ -66,6 +71,8 @@ const App: React.FC = () => {
                   <ProfilePage userId={route.userId} />
                 ) : route.page === 'shout' ? (
                   <ShoutPage shoutId={route.shoutId} focusCommentId={route.commentId} />
+                ) : route.page === 'event' ? (
+                  <EventPage key={route.slug} slug={route.slug} />
                 ) : (
                   <ShoutFeed />
                 )}
