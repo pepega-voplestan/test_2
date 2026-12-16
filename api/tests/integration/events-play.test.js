@@ -156,6 +156,9 @@ describe("Events: play (US1)", () => {
     expect(second.body.replayed).toBe(true);
     expect(second.body.result).toEqual(first.body.result);
     expect(await prisma().eventPointsSpin.count({ where: { user_id: user.id } })).toBe(1);
+    const spin = await prisma().eventPointsSpin.findFirst({ where: { user_id: user.id } });
+    const moscowDay = new Date(spin.created_at.getTime() + 3 * 3_600_000).toISOString().slice(0, 10);
+    expect(spin.period_key.toISOString()).toBe(`${moscowDay}T00:00:00.000Z`);
     const score = await prisma().eventPointsScore.findFirst({ where: { user_id: user.id } });
     expect(score.points).toBe(first.body.result.points);
   });
@@ -205,7 +208,7 @@ describe("Events: play (US1)", () => {
     expect(res.body.game.top[0]).toEqual({ place: 1, username: other.username, points: 500 });
     expect(res.body.top).toBeUndefined();
     expect(res.body.awards).toEqual([]);
-    expect(res.body.gifting_profile_url).toBe("https://steamcommunity.com/id/vopley");
+    expect(res.body).not.toHaveProperty("gifting_profile_url");
   });
 
   it("GET /events/:slug before joining has me = null", async () => {

@@ -31,7 +31,7 @@
 
 ## R3. Database clock and period key
 
-- **Decision**: Right after the locks are taken, the transaction runs `SELECT clock_timestamp() AS db_now, (clock_timestamp() AT TIME ZONE $tz)::date::text AS period_key, …`. `getPhase(event, db_now)` decides the phase again, and the action stores both `period_key` and `created_at = db_now` from the same row, written explicitly.
+- **Decision**: Right after the locks are taken, the transaction runs `SELECT clock_timestamp() AS db_now, (clock_timestamp() AT TIME ZONE $tz)::date AS period_key, …`. `getPhase(event, db_now)` decides the phase again, and the action stores both `period_key` and `created_at = db_now` from the same row, written explicitly.
 - **Why `clock_timestamp()`, not `now()`**: `now()` is the time the transaction *started*. A request that starts at `ends_at − 10 ms`, waits on a lock and then reads `now()` would still see a time before the end and be accepted, which breaks the hard stop (FR-013, US5-6). `clock_timestamp()` is the real time at that statement, read after the wait.
 - **Rationale**: One clock decides both the hard stop and the calendar day, so they can never disagree at midnight or at `ends_at`. Postgres knows every IANA zone, including DST zones, so no hand-written offset maths is needed. The constraints' fixed `+3` shortcut is not reused.
 - **Alternatives**: computing the day in Node with `Intl`. It works, but it uses the API's clock, a second clock next to the one deciding the phase.

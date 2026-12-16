@@ -347,21 +347,20 @@ enum EventAwardStatus {
 }
 
 model Event {
-  id                  String        @id @default(uuid())
-  slug                String        @unique
-  title               String
-  description         String        @default("")
-  mechanic            EventMechanic
-  frontend            String? // null → the mechanic's default page; otherwise a FRONTENDS key of this mechanic
-  starts_at           DateTime? // null or in the future → draft
-  ends_at             DateTime?
-  claim_ends_at       DateTime? // «Выбрать игру до»
-  game_config         Json          @default("{}") // the mechanic's rules, rewards included; frozen at the start
-  eligibility         Json          @default("{}")
-  gifting_profile_url String?
-  awards_fixed_at     DateTime?
-  created_at          DateTime      @default(now())
-  updated_at          DateTime      @default(now()) @updatedAt
+  id              String        @id @default(uuid())
+  slug            String        @unique
+  title           String
+  description     String        @default("")
+  mechanic        EventMechanic
+  frontend        String? // null → the mechanic's default page; otherwise a FRONTENDS key of this mechanic
+  starts_at       DateTime? // null or in the future → draft
+  ends_at         DateTime?
+  claim_ends_at   DateTime? // «Выбрать игру до»
+  game_config     Json          @default("{}") // the mechanic's rules, rewards included; frozen at the start
+  eligibility     Json          @default("{}")
+  awards_fixed_at DateTime?
+  created_at      DateTime      @default(now())
+  updated_at      DateTime      @default(now()) @updatedAt
 
   participants EventParticipant[]
   awards       EventAward[]
@@ -434,7 +433,7 @@ model EventPointsSpin {
   event_id        String
   user_id         String
   idempotency_key String
-  period_key      String
+  period_key      DateTime @db.Date // the play's Moscow calendar day
   outcome_index   Int
   points          Int
   created_at      DateTime

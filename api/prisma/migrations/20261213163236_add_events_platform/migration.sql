@@ -20,7 +20,6 @@ CREATE TABLE "events" (
     "claim_ends_at" TIMESTAMP(3),
     "game_config" JSONB NOT NULL DEFAULT '{}',
     "eligibility" JSONB NOT NULL DEFAULT '{}',
-    "gifting_profile_url" TEXT,
     "awards_fixed_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -72,7 +71,7 @@ CREATE TABLE "event_points_spins" (
     "event_id" TEXT NOT NULL,
     "user_id" TEXT NOT NULL,
     "idempotency_key" TEXT NOT NULL,
-    "period_key" TEXT NOT NULL,
+    "period_key" DATE NOT NULL,
     "outcome_index" INTEGER NOT NULL,
     "points" INTEGER NOT NULL,
     "created_at" TIMESTAMP(3) NOT NULL,
@@ -143,21 +142,22 @@ ALTER TABLE "event_points_spins" ADD CONSTRAINT "event_points_spins_event_id_use
 -- ───────────── Starting data (feature 014) ─────────────
 
 -- System account «Администрация»: sender of event notifications. The password hash
--- '!' can never match a bcrypt comparison, so the account cannot log in.
+-- '!' can never match a bcrypt comparison, so the account cannot log in. The emoji in
+-- the name cannot appear in a user's name, so no one can register a look-alike.
 INSERT INTO "users" ("id", "username", "password_hash", "avatar", "email", "is_banned", "created_at")
 VALUES (
   '00000000-0000-4000-8000-000000000001',
-  'Администрация',
+  '🛡️ Администрация',
   '!',
-  'https://api.dicebear.com/7.x/thumbs/svg?seed=%D0%90%D0%B4%D0%BC%D0%B8%D0%BD%D0%B8%D1%81%D1%82%D1%80%D0%B0%D1%86%D0%B8%D1%8F',
+  'https://api.dicebear.com/7.x/thumbs/svg?seed=%F0%9F%9B%A1%EF%B8%8F%20%D0%90%D0%B4%D0%BC%D0%B8%D0%BD%D0%B8%D1%81%D1%82%D1%80%D0%B0%D1%86%D0%B8%D1%8F',
   NULL,
   0,
   CURRENT_TIMESTAMP
 );
 
 -- First event, seeded as a draft with no dates. It goes live only once the admin sets
--- starts_at, and that save is refused until the null «Зарегистрирован до» and the
--- gifting link are filled in (FR-012).
+-- starts_at, and that save is refused until the null «Зарегистрирован до» is filled in
+-- (FR-012).
 INSERT INTO "events" ("id", "slug", "title", "description", "mechanic", "frontend", "game_config", "eligibility")
 VALUES (
   '00000000-0000-4000-8000-0000000e0001',

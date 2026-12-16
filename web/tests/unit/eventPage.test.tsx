@@ -18,7 +18,7 @@ const state = (frontend: string | null) => ({
     view: { outcomes: [], allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_rewards: [], currency: 'EUR' },
   },
   eligibility: { eligible: true, reasons: [] },
-  me: null, awards: [], game: { me: null, top: [] }, gifting_profile_url: null,
+  me: null, awards: [], game: { me: null, top: [] },
 });
 
 afterEach(() => {

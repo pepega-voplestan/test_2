@@ -11,9 +11,8 @@ import { STOP_NOW_TOLERANCE_MS } from "../../src/events/gate.js";
 const HOUR = 3_600_000;
 const prisma = () => getTestPrisma();
 
-const GIFTING = { gifting_profile_url: "https://steamcommunity.com/id/vopley" };
 const TOP = { top_rank: 1, title: "Победитель", cap_minor: 10000 };
-const form = (over = {}) => ({ game_config: DEFAULT_EVENT_CONFIG, eligibility: {}, gifting: GIFTING, ...over });
+const form = (over = {}) => ({ game_config: DEFAULT_EVENT_CONFIG, eligibility: {}, ...over });
 
 async function expectFormError(promise, field) {
   const err = await promise.then(() => null, (e) => e);
@@ -40,16 +39,15 @@ describe("«Настроить» before the start", () => {
   it("saves every section, rewards inside the rules, and the editor reads them back", async () => {
     const e = await createEvent({ ...future() });
     const game_config = { ...DEFAULT_EVENT_CONFIG, rewards: [...DEFAULT_REWARDS, TOP], top_list_size: 0 };
-    await configureEvent(e.id, form({ game_config, gifting: { gifting_profile_url: "https://steamcommunity.com/id/other" }, eligibility: { min_shouts: 3 } }));
+    await configureEvent(e.id, form({ game_config, eligibility: { min_shouts: 3 } }));
     const state = await editorState(e.id);
     expect(state.started).toBe(false);
     expect(state.values.game_config).toEqual(game_config);
-    expect(state.values.gifting).toEqual({ gifting_profile_url: "https://steamcommunity.com/id/other" });
     expect(state.values.eligibility).toEqual({ min_shouts: 3 });
     expect(state.mechanicForm.section).toBe("Правила");
     expect(state.mechanicForm.fields.map((f) => f.key)).toContain("rewards");
     expect(state.editableAfterStart).toEqual(["top_list_size"]);
-    expect(state.platformForms.map((f) => f.group)).toEqual(["gifting", "eligibility"]);
+    expect(state.platformForms.map((f) => f.group)).toEqual(["eligibility"]);
   });
 
   it("a new event's editor starts from the mechanic's empty rules", async () => {
@@ -77,12 +75,12 @@ describe("«Настроить» before the start", () => {
   });
 
   it("a draft without a start may be incomplete; with a start it must be ready", async () => {
-    const d = await createEvent({ ...draft(), gifting_profile_url: null });
-    await configureEvent(d.id, form({ eligibility: { registered_before: null }, gifting: { gifting_profile_url: null } }));
+    const d = await createEvent({ ...draft() });
+    await configureEvent(d.id, form({ eligibility: { registered_before: null } }));
 
     const e = await createEvent({ ...future() });
-    const err = await expectFormError(configureEvent(e.id, form({ eligibility: { registered_before: null }, gifting: { gifting_profile_url: null } })));
-    expect(Object.keys(err.fieldErrors)).toEqual(expect.arrayContaining(["eligibility.registered_before", "gifting.gifting_profile_url"]));
+    const err = await expectFormError(configureEvent(e.id, form({ eligibility: { registered_before: null } })));
+    expect(Object.keys(err.fieldErrors)).toEqual(["eligibility.registered_before"]);
   });
 
   it("needs at least one reward", async () => {
@@ -111,11 +109,11 @@ describe("«Настроить» after the start", () => {
     await configureEvent(e.id, form());
   });
 
-  it("lets the top list size, eligibility and the gifting profile change", async () => {
+  it("lets the top list size and eligibility change", async () => {
     const e = await createEvent();
-    await configureEvent(e.id, form({ game_config: { ...DEFAULT_EVENT_CONFIG, top_list_size: 25 }, eligibility: { min_shouts: 2 }, gifting: { gifting_profile_url: "https://steamcommunity.com/id/new" } }));
+    await configureEvent(e.id, form({ game_config: { ...DEFAULT_EVENT_CONFIG, top_list_size: 25 }, eligibility: { min_shouts: 2 } }));
     const row = await prisma().event.findUnique({ where: { id: e.id } });
-    expect(row).toMatchObject({ gifting_profile_url: "https://steamcommunity.com/id/new", eligibility: { min_shouts: 2 } });
+    expect(row).toMatchObject({ eligibility: { min_shouts: 2 } });
     expect(row.game_config).toEqual({ ...DEFAULT_EVENT_CONFIG, top_list_size: 25 });
   });
 });
@@ -156,11 +154,11 @@ describe("the Event before hook", () => {
   });
 
   it("setting a start runs the readiness check, because the event goes live by itself", async () => {
-    const e = await createEvent({ ...draft(), gifting_profile_url: null });
+    const e = await createEvent({ ...draft() });
     const t = Date.now();
     const { errors } = await prepareEventSave(e, { starts_at: new Date(t + HOUR).toISOString() });
-    expect(Object.keys(errors)).toEqual(expect.arrayContaining(["ends_at", "claim_ends_at", "gifting_profile_url"]));
-    const ok = await prepareEventSave({ ...e, gifting_profile_url: "https://steamcommunity.com/id/vopley" }, {
+    expect(Object.keys(errors)).toEqual(expect.arrayContaining(["ends_at", "claim_ends_at"]));
+    const ok = await prepareEventSave(e, {
       starts_at: new Date(t + HOUR).toISOString(), ends_at: new Date(t + 2 * HOUR).toISOString(), claim_ends_at: new Date(t + 3 * HOUR).toISOString(),
     });
     expect(ok.errors).toEqual({});

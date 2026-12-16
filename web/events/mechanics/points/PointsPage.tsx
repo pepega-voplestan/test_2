@@ -46,7 +46,7 @@ const PointsPage: React.FC<{ event: UseEvent }> = ({ event }) => {
       <ProgressSection state={state} />
       <AwardsSection event={event} />
       <TopList state={state} />
-      <SafetyNote state={state} />
+      <SafetyNote />
     </>
   );
 };

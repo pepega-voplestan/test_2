@@ -44,7 +44,6 @@ The page state for the caller. Visible phases: `active`, `claiming`, `delivering
     "can_choose": true                                    // see "Choosing" below
   } ],
   "game": <mechanic.pageState>,
-  "gifting_profile_url",
   "server_now"
 }
 ```

@@ -44,9 +44,6 @@ export function validateReadiness(event) {
   if (!event.starts_at) return errors;
   if (!event.ends_at) errors.push({ field: "ends_at", message: "Укажите дату конца" });
   if (!event.claim_ends_at) errors.push({ field: "claim_ends_at", message: "Укажите дату «Выбрать игру до»" });
-  if (!event.gifting_profile_url) {
-    errors.push({ field: "gifting_profile_url", message: "Укажите официальный профиль Steam, с которого дарятся игры" });
-  }
   if (!eventEligibilitySchema.safeParse(event.eligibility ?? {}).success) {
     errors.push({ field: "eligibility", message: "Условия участия заполнены неверно" });
   }

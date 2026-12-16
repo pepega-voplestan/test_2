@@ -199,7 +199,6 @@ interface EventPageStateOf<M extends string, V, G> {
   me: { /** steamcommunity.com/profiles/<steamID64>, where gifts go. */ steam_url: string } | null;
   awards: EventAward[];
   game: G;
-  gifting_profile_url: string | null;
   server_now: string;
 }
 

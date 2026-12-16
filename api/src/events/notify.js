@@ -5,7 +5,7 @@
  * missing award just drops the event part, and a hidden event drops the link.
  */
 import { broadcastToUser } from "../sse.js";
-import { SYSTEM_USER_ID } from "../helpers/system-user.js";
+import { SYSTEM_USER_ID, SYSTEM_USER_NAME } from "../helpers/system-user.js";
 import { utcTimestamp, avatarFor } from "../helpers/common.js";
 import { notificationPayloadSchemas } from "../helpers/validation.js";
 import { getPhase } from "./gate.js";
@@ -67,7 +67,7 @@ export function createNotifier() {
         broadcastToUser(row.user_id, "notification", {
           id: row.id,
           type,
-          actor: { id: SYSTEM_USER_ID, name: "Администрация", avatar: avatarFor("Администрация") },
+          actor: { id: SYSTEM_USER_ID, name: SYSTEM_USER_NAME, avatar: avatarFor(SYSTEM_USER_NAME) },
           shoutId: null,
           commentId: null,
           isRead: false,

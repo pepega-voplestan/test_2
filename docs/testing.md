@@ -18,7 +18,7 @@ Run sequentially.
 
 - `setup.js` — globalSetup: requires `TEST_DATABASE_URL`; runs `prisma migrate reset --force` against PostgreSQL test DB; writes temp `.env.test`
 - `env.js` — setupFiles: loads `.env.test` into `process.env`
-- `helpers.js` — `getApp()` (lazy import), `request()` (supertest), `authenticatedAgent(user)` (session cookie), `cleanDb()` (keeps the system account «Администрация», which comes from a migration), `disconnectDb()`
+- `helpers.js` — `getApp()` (lazy import), `request()` (supertest), `authenticatedAgent(user)` (session cookie), `cleanDb()` (keeps the system account «🛡️ Администрация», which comes from a migration), `disconnectDb()`
 - `fixtures/index.js` — `createUser()`, `createShout()`, `createComment()`, `createPoll()`, `createPollVote()`, `createIgnoredUser()`, `createSocial()`, and for events `createEvent()` (active now, points rules with `DEFAULT_REWARDS`), `createParticipant()` (unique `steam_id` from `nextSteamId()`, `profiles/` URL via `steamProfileUrl()`; also creates the score row), `setPoints()`, `createAward()`; `createNotification()` takes an optional `payload`. Users have `_rawPassword` for auth in tests.
 
 **Mocked in tests:** `email.js` (no-op), `sse.js` (no-op, prevents heartbeat leak), `admin.js` (no-op, skips AdminJS init)

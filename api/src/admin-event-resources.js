@@ -65,7 +65,7 @@ export function eventResources(components) {
           ...Object.fromEntries([...DATE_FIELDS, "awards_fixed_at", "created_at"].map((k) => [k, { components: dateMsk(components) }])),
           ends_at: { components: dateMsk(components), description: "Чтобы остановить идущее событие, поставьте текущее время." },
           phase: virtual(5),
-          game_config: HIDDEN, eligibility: HIDDEN, gifting_profile_url: HIDDEN,
+          game_config: HIDDEN, eligibility: HIDDEN,
         },
         actions: {
           new: { before: eventBeforeSave, after: eventAfterSave },

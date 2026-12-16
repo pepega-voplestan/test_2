@@ -44,11 +44,10 @@ Every `jsonb` column is written only through a Zod schema:
 | starts_at / ends_at / claim_ends_at | timestamptz? | null `starts_at` → draft. Order `starts_at < ends_at < claim_ends_at`. `claim_ends_at` is «Выбрать игру до» |
 | game_config | jsonb | The mechanic's rules, rewards included. Frozen at the start except the keys the mechanic lists as editable (points: `top_list_size`) |
 | eligibility | jsonb | `{ registered_before?, min_shouts? }`. Absent key: off. Key with `null`: on, value still to be set |
-| gifting_profile_url | text? | The official Steam profile gifts come from (FR-058) |
 | awards_fixed_at | timestamptz? | Job marker, set once (FR-039) |
 | created_at / updated_at | timestamptz | |
 
-**Readiness** (every save that leaves `starts_at` set; there is no publish step): all three dates; `game_config` valid with at least one reward; `gifting_profile_url`; no eligibility key `null`. A save with `starts_at` null may be incomplete.
+**Readiness** (every save that leaves `starts_at` set; there is no publish step): all three dates; `game_config` valid with at least one reward; no eligibility key `null`. A save with `starts_at` null may be incomplete.
 
 **After the start** the save refuses: a `game_config` change outside the editable keys; a mechanic or slug change; changing a passed date; moving a date before now, except an `ends_at` up to 5 minutes in the past, clamped to the DB clock (stop now).
 
@@ -152,7 +151,7 @@ No job changes an award after creating it. What is left after `claim_ends_at` st
 | id | uuid PK | |
 | event_id / user_id | FK (Restrict); `(event_id, user_id)` → `event_participants` | |
 | idempotency_key | text | Client UUID; unique `(event_id, user_id, idempotency_key)` |
-| period_key | text | `YYYY-MM-DD` in `EVENT_TIMEZONE`, from the DB clock; index `(event_id, user_id, period_key)` |
+| period_key | date | The calendar day in `EVENT_TIMEZONE`, from the DB clock; index `(event_id, user_id, period_key)` |
 | outcome_index | int | Index into the frozen `source.outcomes`; label and jackpot are read from there |
 | points | int ≥ 0 | |
 | created_at | timestamptz | `clock_timestamp()` read after the locks |

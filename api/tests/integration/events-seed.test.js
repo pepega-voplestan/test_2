@@ -38,7 +38,7 @@ describe("Events: the seeded first event (T058)", () => {
     expect(e.game_config.source.outcomes.map((o) => o.points)).toEqual([3, 5, 10, 15, 20, 30, 60, 300, 600]);
     expect(e.game_config.top_list_size).toBe(10);
     expect(e.eligibility).toEqual({ registered_before: null, min_shouts: 1 });
-    expect(e.gifting_profile_url).toBeNull();
+    expect(e).not.toHaveProperty("gifting_profile_url");
   });
 
   it("has three milestone rewards and one top place, inside its rules, which the mechanic accepts", async () => {
@@ -56,6 +56,6 @@ describe("Events: the seeded first event (T058)", () => {
     const e = await prisma.event.findUnique({ where: { id: SEED_ID } });
     expect(validateReadiness(e)).toEqual([]);
     const fields = validateReadiness({ ...e, starts_at: new Date(Date.now() + 3_600_000) }).map((x) => x.field);
-    expect(fields).toEqual(expect.arrayContaining(["ends_at", "claim_ends_at", "gifting_profile_url", "eligibility.registered_before"]));
+    expect(fields).toEqual(expect.arrayContaining(["ends_at", "claim_ends_at", "eligibility.registered_before"]));
   });
 });

@@ -29,9 +29,9 @@ Plus `tsc` (web, workers), eslint (api, web), and `npx prisma migrate diff --fro
 ### 1. Configure the seeded event; it goes live by itself (US3; FR-004, FR-004a, FR-009, FR-011, FR-012, FR-014, FR-057)
 
 1. In `/admin`, open «Зимняя распродажа» → «Настроить». **Expect**: nine outcomes with chances in %, four rewards (three «За очки», one «За место»), top list 10.
-2. Set only `starts_at` and save. **Expect**: refused, naming the missing dates, «Зарегистрирован до» and the gifting link.
+2. Set only `starts_at` and save. **Expect**: refused, naming the missing dates and «Зарегистрирован до».
 3. Set `ends_at` before `starts_at`. **Expect**: refused (date order).
-4. In «Настроить», set «Зарегистрирован до (МСК)» to yesterday 12:00 and a gifting link. **Expect**: shown back as 12:00 МСК. Then set, in МСК: `starts_at` now + 2 min, `ends_at` + 12, `claim_ends_at` + 20. **Expect**: saved; «Не найдено» before the start; the wheel at `/winter-sale-2026` and `/events/winter-sale-2026` after it.
+4. In «Настроить», set «Зарегистрирован до (МСК)» to yesterday 12:00. **Expect**: shown back as 12:00 МСК. Then set, in МСК: `starts_at` now + 2 min, `ends_at` + 12, `claim_ends_at` + 20. **Expect**: saved; «Не найдено» before the start; the wheel at `/winter-sale-2026` and `/events/winter-sale-2026` after it.
 5. After the start: change an outcome weight or a reward cap. **Expect**: read-only in the form, and a forged request is refused. Change the top list size. **Expect**: saved.
 6. Choose a front end of another mechanic (forged request). **Expect**: refused. Set an unknown `frontend` directly in the DB. **Expect**: «Оформление события не найдено» and a `console.error`.
 7. Open `/events/no-such-event` and `/no-such-path`. **Expect**: «Не найдено» with a link to the feed.

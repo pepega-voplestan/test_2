@@ -96,7 +96,7 @@ When the active phase ends, each participant who reached a milestone or a top pl
 
 ### User Story 3 - Admin creates and configures an event (Priority: P1)
 
-The admin creates an event in the admin panel: title, slug, mechanic, front end, dates. In «Настроить» they set the mechanic's rules and rewards, the eligibility and the gifting profile link. The event goes live by itself at its start time.
+The admin creates an event in the admin panel: title, slug, mechanic, front end, dates. In «Настроить» they set the mechanic's rules and rewards and the eligibility. The event goes live by itself at its start time.
 
 **Why this priority**: A new event of an existing mechanic needs no code.
 
@@ -105,7 +105,7 @@ The admin creates an event in the admin panel: title, slug, mechanic, front end,
 **Acceptance Scenarios**:
 
 1. **Given** the admin is editing an event, **When** they save dates that are out of order, **Then** the save is refused with a Russian message naming the problem.
-2. **Given** an incomplete event (a missing date, invalid rules, no rewards, an eligibility value left empty, or no gifting link), **When** the admin saves it with a start time, **Then** the save is refused naming what is missing. Without a start time it is saved as a draft.
+2. **Given** an incomplete event (a missing date, invalid rules, no rewards, or an eligibility value left empty), **When** the admin saves it with a start time, **Then** the save is refused naming what is missing. Without a start time it is saved as a draft.
 3. **Given** an event, **When** the admin edits its rules, **Then** they use the mechanic's form (outcome rows with label, points, weight and jackpot; allowance; rewards; top list size), never raw JSON. Invalid values are refused, including a reward with both or neither of a points threshold and a place.
 4. **Given** an event whose start time has passed, **When** the admin opens «Настроить», **Then** the rules and rewards are read-only and the server refuses any change to them, except the top list size. Past dates cannot change, and no date can move into the past.
 5. **Given** a slug already used, or one that clashes with an existing site route, **When** the admin saves it, **Then** the save is refused.
@@ -178,16 +178,16 @@ Only genuine members who meet the event's conditions can take part, and an outco
 
 **Events, the shell and mechanics**
 
-- **FR-001**: Each event MUST be one record with: title, description, slug, mechanic, front end (optional), the dates `starts_at`, `ends_at` and `claim_ends_at`, the mechanic's rules (`game_config`, rewards included), eligibility, and the gifting profile link. There is no status field. The mechanic is chosen at creation and MUST never change.
+- **FR-001**: Each event MUST be one record with: title, description, slug, mechanic, front end (optional), the dates `starts_at`, `ends_at` and `claim_ends_at`, the mechanic's rules (`game_config`, rewards included), and eligibility. There is no status field. The mechanic is chosen at creation and MUST never change.
 - **FR-002**: The shell MUST NOT hold mechanic data. Events, participants and awards carry only what every event has. A mechanic MUST own its rules (with rewards), its tables (`event_<mechanic>_*`), its player endpoints, its part of the page state, its default page, its admin form and read-only admin views, and the calculation of awards at the end, through the interface in [contracts/mechanic-interface.md](./contracts/mechanic-interface.md). Only `points` exists.
 - **FR-003**: An event's rules MUST be validated against its mechanic's schema on every save.
-- **FR-004**: The admin edits an event through the normal edit (title, slug, description, front end, dates) and one editor, «Настроить» (rules, eligibility, gifting link). Every save, through either, MUST run the same date, readiness and after-the-start checks on the server.
+- **FR-004**: The admin edits an event through the normal edit (title, slug, description, front end, dates) and one editor, «Настроить» (rules, eligibility). Every save, through either, MUST run the same date, readiness and after-the-start checks on the server.
 - **FR-004a**: Once the start time has passed, the server MUST refuse:
   - any change to the rules or rewards, except the top list size
   - any change to the slug
   - changing a date that has passed, or moving a date into the past. A new `ends_at` up to 5 minutes in the past is stored as the server's current time, so «Конец = сейчас» stops the event.
 
-  Eligibility, the gifting link, title, description and front end stay editable. The mechanic is set when the event is created and never changes (FR-001).
+  Eligibility, title, description and front end stay editable. The mechanic is set when the event is created and never changes (FR-001).
 - **FR-005**: A later change to a mechanic MUST be backward compatible (new optional rule fields with defaults). A change that makes the same rules behave differently MUST be a new mechanic.
 - **FR-006**: Events MUST never be deleted and cannot be cancelled. To stop a running event, the admin moves its end to now.
 - **FR-007**: Any number of events MAY be live at once, each independent.
@@ -208,7 +208,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
   - hidden: from `claim_ends_at` once awards are fixed and every one is delivered or forfeited, or there are none. Invisible.
 
   Join and play need active and choosing needs claiming, decided by the dates alone; the fixing marker and the open-award count only decide between delivering and hidden, so a late fixing never makes the event disappear and reappear.
-- **FR-012**: Every save MUST refuse dates out of order (`starts_at < ends_at < claim_ends_at`). Every save that leaves the start set MUST also require all three dates, valid rules with at least one reward, the gifting profile link, and a value for every eligibility condition switched on but left empty.
+- **FR-012**: Every save MUST refuse dates out of order (`starts_at < ends_at < claim_ends_at`). Every save that leaves the start set MUST also require all three dates, valid rules with at least one reward, and a value for every eligibility condition switched on but left empty.
 - **FR-013**: The phase MUST be decided by the server's clock alone. The end of the active phase MUST be a hard stop, including for a request in progress at the boundary.
 - **FR-014**: Calendar days MUST use Moscow time, one constant in code. Every date and time in the admin panel MUST be entered and shown in Moscow time, labelled «(МСК)».
 
@@ -260,7 +260,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 
 **Admin**
 
-- **FR-044**: The admin panel MUST let the admin create and edit events, their rules and rewards (through the mechanic's form, not raw JSON), eligibility and the gifting link.
+- **FR-044**: The admin panel MUST let the admin create and edit events, their rules and rewards (through the mechanic's form, not raw JSON) and eligibility.
 - **FR-045**: The admin panel MUST show participants with their Steam profile and a link to their awards, and the mechanic's read-only views (for points: scores and plays).
 - **FR-046**: The admin panel MUST provide an award queue, highest cap first, showing the game link, the cap and the Steam profile, with a reminder to check the price on Steam, and these actions: deliver, reject with a reason, annul with a reason, change the participant's Steam profile.
 - **FR-047**: «Подарено», «Аннулировать» and «Сменить профиль Steam» MUST work at any time after awards are fixed, in claiming and delivering. «Отклонить» MUST work only during claiming.
@@ -268,7 +268,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 **Notifications**
 
 - **FR-050**: Users MUST get on-site notifications when an award is created, when a choice is rejected (with the reason), when an award is delivered, and when the admin annuls it (with the reason). Notifications follow the site's 14-day retention. A notification refers to its award through `payload`; one whose award cannot be loaded still renders without the event part, and one whose event is hidden renders without a link.
-- **FR-051**: Event notifications MUST be sent by the system account «Администрация», a real user row that cannot log in and is excluded from every user list and search.
+- **FR-051**: Event notifications MUST be sent by the system account «🛡️ Администрация», a real user row that cannot log in and is excluded from every user list and search. The emoji in its name marks it as official: a username cannot contain one, so no one can register a look-alike.
 
 **Abuse limits, language, data**
 
@@ -284,14 +284,13 @@ Only genuine members who meet the event's conditions can take part, and an outco
   - rewards: 300 → game up to 5 €; 500 → up to 15 €; 1100 → up to 30 €; place 1 → up to 100 €
   - top list 10
   - eligibility: «Зарегистрирован до» switched on with no value, at least 1 shout
-  - no gifting profile link yet
-- **FR-058**: The wheel front end MUST draw slices in proportion to the weights, so jackpots are visibly thin. The spin MUST start on press and settle on the server's result. The page MUST name the official gifting Steam profile and state «мы никогда не просим пароль или оплату».
+- **FR-058**: The wheel front end MUST draw slices in proportion to the weights, so jackpots are visibly thin. The spin MUST start on press and settle on the server's result. The page MUST state «мы никогда не просим пароль или оплату». It does not name a gifting profile: gifts come from the admin's own account, which is not stored.
 
 *(Removed, numbers not reused: FR-019, FR-020, FR-031, FR-034, FR-048, FR-049, FR-052, FR-053.)*
 
 ### Key Entities
 
-- **Event** (shell): title, slug, mechanic, front end, three dates, the mechanic's rules (`game_config`), eligibility, gifting profile link, and the award-fixing marker.
+- **Event** (shell): title, slug, mechanic, front end, three dates, the mechanic's rules (`game_config`), eligibility, and the award-fixing marker.
 - **Participant** (shell): one user in one event, with their steamID64 and join time.
 - **Award** (shell): one reward won by one participant: a copy of the reward, status, choice, reason, delivery time.
 - **Points score** (points mechanic): a participant's points and when they reached them.

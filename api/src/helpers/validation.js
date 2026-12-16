@@ -252,16 +252,6 @@ export const eventEligibilitySchema = z.object({
   min_shouts: z.number().int().min(0).max(100000).nullable().optional(),
 }).strict();
 
-const steamProfileUrl = z.string().max(300).refine(
-  (v) => validateSocialUrl("steam", v).valid,
-  { message: "Нужна ссылка на профиль Steam (steamcommunity.com/id/… или /profiles/…)" },
-).transform((v) => normalizeSocialUrl("steam", v));
-
-/** The «Выдача» section of «Настроить». */
-export const eventGiftingSchema = z.object({
-  gifting_profile_url: steamProfileUrl.nullable(),
-}).strict();
-
 export const STEAM_PROFILE_HINT = "Нужна ссылка вида steamcommunity.com/profiles/7656119… — её видно в адресной строке, если в настройках Steam скрыт пользовательский адрес, или на steamid.io";
 
 // Only the numeric form: one account has exactly one such link, so the same Steam

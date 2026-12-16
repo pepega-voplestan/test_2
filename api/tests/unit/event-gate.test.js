@@ -70,7 +70,6 @@ describe("validateReadiness", () => {
     mechanic: "points",
     game_config: DEFAULT_EVENT_CONFIG,
     eligibility: { min_shouts: 1 },
-    gifting_profile_url: "https://steamcommunity.com/id/vopley",
   };
   const fields = (e) => validateReadiness(e).map((x) => x.field);
 
@@ -85,9 +84,6 @@ describe("validateReadiness", () => {
   });
   it("requires at least one reward", () => {
     expect(fields({ ...event, game_config: { ...DEFAULT_EVENT_CONFIG, rewards: [] } })).toContain("game_config");
-  });
-  it("always requires the gifting link", () => {
-    expect(fields({ ...event, gifting_profile_url: null })).toContain("gifting_profile_url");
   });
   it("refuses an eligibility condition left null", () => {
     const errors = validateReadiness({ ...event, eligibility: { registered_before: null, min_shouts: 1 } });

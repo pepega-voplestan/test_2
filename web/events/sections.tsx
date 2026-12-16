@@ -272,18 +272,7 @@ export const AwardsSection: React.FC<{ event: UseEvent }> = ({ event }) => {
   );
 };
 
-/** FR-058: name the official gifting profile and warn against scams. */
-export const SafetyNote: React.FC<{ state: EventPageState }> = ({ state }) => (
-  <div className="text-xs text-th-text-4 mb-4">
-    {state.gifting_profile_url && (
-      <>
-        Подарки приходят только с профиля{' '}
-        <a href={state.gifting_profile_url} target="_blank" rel="noreferrer" className="underline">
-          {state.gifting_profile_url.replace('https://', '')}
-        </a>
-        .{' '}
-      </>
-    )}
-    Мы никогда не просим пароль или оплату.
-  </div>
+/** FR-058: warn against scams. */
+export const SafetyNote: React.FC = () => (
+  <div className="text-xs text-th-text-4 mb-4">Мы никогда не просим пароль или оплату.</div>
 );

@@ -42,6 +42,7 @@ export function adminResources() {
         showProperties: ["event", "user", "period_key", "outcome", "outcome_index", "points", "idempotency_key", "created_at"],
         properties: {
           participant: { isVisible: false },
+          period_key: { type: "date" },
           outcome: { type: "string", isVisible: { list: true, show: true, edit: false, filter: false } },
         },
         actions: { ...READ_ONLY, list: { after: decorateSpins }, show: { after: decorateSpins } },

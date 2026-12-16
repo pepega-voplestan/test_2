@@ -33,9 +33,8 @@ On the merged record:
 One editor before and after the start, drawn from descriptors:
 - **Правила** — the mechanic's `adminForm`. Points: allowance; outcome rows (label, points, weight, jackpot; chance shown as weight ÷ sum, %); **Награды** rows (title, cap in €, and either «За очки» with a threshold or «За место» with a rank); top list size (0–50). After the start everything here is read-only except the top list size.
 - **Условия участия** — «Зарегистрирован до (МСК)», minimum shouts.
-- **Выдача** — the gifting profile link.
 
-On save: the mechanic's `configSchema` for `game_config`, the shell schemas for the rest, then readiness and the after-the-start rules on the merged event. After the start the server refuses any `game_config` change outside `editableAfterStart`. Writes `game_config`, `eligibility` and `gifting_profile_url` in one transaction and clears the caches. Field errors come back in Russian, per field.
+On save: the mechanic's `configSchema` for `game_config`, the shell schemas for the rest, then readiness and the after-the-start rules on the merged event. After the start the server refuses any `game_config` change outside `editableAfterStart`. Writes `game_config` and `eligibility` in one transaction and clears the caches. Field errors come back in Russian, per field.
 
 ### `queue` — «Очередь призов»
 

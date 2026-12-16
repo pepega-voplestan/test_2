@@ -66,7 +66,7 @@ const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
       <WinterProgress state={state} />
       <AwardsSection event={event} />
       <WinterTopList state={state} />
-      <SafetyNote state={state} />
+      <SafetyNote />
     </div>
   );
 };

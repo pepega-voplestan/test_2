@@ -14,7 +14,7 @@ import { rewardLabel } from "./events/rewards.js";
 import { steamProfileUrl } from "./events/participation-service.js";
 import { frontendMismatch } from "./events/frontends.js";
 import {
-  eventSlugSchema, eventFrontendSchema, eventEligibilitySchema, eventGiftingSchema,
+  eventSlugSchema, eventFrontendSchema, eventEligibilitySchema,
   adminReasonSchema, steamProfileBodySchema, ruErrorMap,
 } from "./helpers/validation.js";
 
@@ -52,11 +52,6 @@ const addAll = (errors, list) => {
 
 const PLATFORM_FORMS = [
   {
-    section: "Выдача",
-    group: "gifting",
-    fields: [{ key: "gifting_profile_url", label: "Профиль Steam, с которого дарятся игры", type: "text", nullable: true }],
-  },
-  {
     section: "Условия участия",
     group: "eligibility",
     fields: [
@@ -78,7 +73,6 @@ export async function editorState(eventId, now = new Date()) {
     started: hasStarted(event, now),
     values: {
       game_config: Object.keys(event.game_config ?? {}).length ? event.game_config : mechanic.emptyConfig,
-      gifting: { gifting_profile_url: event.gifting_profile_url },
       eligibility: event.eligibility ?? {},
     },
   };
@@ -97,7 +91,6 @@ export async function configureEvent(eventId, form, now = new Date()) {
     const errors = {};
     let gameConfig = collect(errors, "game_config", mechanic.configSchema.safeParse(form.game_config, RU));
     const eligibility = collect(errors, "eligibility", eventEligibilitySchema.safeParse(form.eligibility ?? {}, RU));
-    const gifting = collect(errors, "gifting", eventGiftingSchema.safeParse(form.gifting ?? {}, RU));
     if (gameConfig && hasStarted(event, now)) {
       const frozen = freezeConfig(mechanic, event.game_config, gameConfig);
       if (frozen.error) errors.game_config = frozen.error;
@@ -105,8 +98,8 @@ export async function configureEvent(eventId, form, now = new Date()) {
     }
     if (Object.keys(errors).length) throw new AdminFormError(errors);
 
-    const values = { eligibility, gifting_profile_url: gifting.gifting_profile_url, game_config: gameConfig };
-    addAll(errors, validateReadiness({ ...event, ...values }).map((e) => (e.field === "gifting_profile_url" ? { ...e, field: "gifting.gifting_profile_url" } : e)));
+    const values = { eligibility, game_config: gameConfig };
+    addAll(errors, validateReadiness({ ...event, ...values }));
     if (Object.keys(errors).length) throw new AdminFormError(errors);
     return tx.event.update({ where: { id: eventId }, data: values });
   }, TX_OPTIONS);

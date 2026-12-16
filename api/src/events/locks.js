@@ -22,13 +22,13 @@ export const lockParticipant = (tx, eventId, userId) => lock(tx, `evp:${eventId}
  * The database clock, read with clock_timestamp() — the real time of this statement, not
  * the transaction start that now() returns. Call it only after the locks are taken, or a
  * request that waited on a lock past ends_at would still be accepted (R3, FR-013).
- * @returns {Promise<{ dbNow: Date, periodKey: string, nextPeriodStart: Date }>}
+ * @returns {Promise<{ dbNow: Date, periodKey: Date, nextPeriodStart: Date }>} periodKey is the Moscow day, as midnight UTC (a DATE)
  */
 export async function dbClock(tx) {
   const timezone = EVENT_TIMEZONE;
   const [row] = await tx.$queryRaw`
     SELECT clock_timestamp() AS db_now,
-           (clock_timestamp() AT TIME ZONE ${timezone})::date::text AS period_key,
+           (clock_timestamp() AT TIME ZONE ${timezone})::date AS period_key,
            (((clock_timestamp() AT TIME ZONE ${timezone})::date + 1)::timestamp AT TIME ZONE ${timezone}) AS next_period_start`;
   return { dbNow: row.db_now, periodKey: row.period_key, nextPeriodStart: row.next_period_start };
 }

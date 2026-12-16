@@ -25,7 +25,7 @@ function makeEvent(over: { joined?: boolean; phase?: 'active' | 'claiming' } = {
     eligibility: { eligible: true, reasons: [] },
     me: joined ? { steam_url: STEAM } : null,
     game: { me: joined ? GAME_ME : null, top: [] },
-    awards: [], gifting_profile_url: null,
+    awards: [],
   } as unknown as EventPageState;
   return {
     state, loading: false, notFound: false, loadError: null, clockOffset: 0,

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { randomUUID } from "crypto";
 import { authenticatedAgent, cleanDb, disconnectDb, getTestPrisma } from "../helpers.js";
 import { createUser, createEvent, createParticipant, createAward, createNotification } from "../fixtures/index.js";
-import { SYSTEM_USER_ID } from "../../src/helpers/system-user.js";
+import { SYSTEM_USER_ID, SYSTEM_USER_NAME } from "../../src/helpers/system-user.js";
 
 const HOUR = 3_600_000;
 
@@ -29,7 +29,7 @@ describe("Events: award notifications in GET /notifications", () => {
     const res = await agent.get("/api/v1/notifications");
     expect(res.status).toBe(200);
     const [n] = res.body.notifications;
-    expect(n.actor.name).toBe("Администрация");
+    expect(n.actor.name).toBe(SYSTEM_USER_NAME);
     expect(n.event).toEqual({ title: "Тестовое событие", path: "/winter-sale", reward_title: "Игра до 5 €", reason: null, can_choose: true });
   });
 

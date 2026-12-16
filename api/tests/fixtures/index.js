@@ -322,7 +322,6 @@ export async function createEvent(overrides = {}) {
         ...(top_list_size !== undefined ? { top_list_size } : {}),
       },
       eligibility: {},
-      gifting_profile_url: "https://steamcommunity.com/id/vopley",
       ...rest,
     },
   });

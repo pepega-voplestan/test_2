@@ -46,7 +46,6 @@ Anything else a mechanic needs stays inside its folder.
   "me": null | { "steam_url" },
   "awards": [ ... ],
   "game": <pageState>,
-  "gifting_profile_url",
   "server_now"
 }
 ```

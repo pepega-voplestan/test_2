@@ -60,7 +60,6 @@ export async function buildPageState(event, userId, now = new Date()) {
     me: participant ? meDto(participant) : null,
     awards: awards.map((a) => awardDto(a, phase)),
     game: await getMechanic(event.mechanic).pageState(event, participant, ctx?.user),
-    gifting_profile_url: event.gifting_profile_url ?? null,
     server_now: now.toISOString(),
   };
 }

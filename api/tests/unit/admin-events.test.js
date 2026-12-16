@@ -66,7 +66,7 @@ describe("events admin resources", () => {
     const { actions: a, properties } = resource("Event").options;
     for (const name of ["configure", "queue"]) expect(a[name]).toBeTruthy();
     for (const name of ["override", "publish", "cancel", "recalculateWinners"]) expect(a[name]).toBeUndefined();
-    for (const f of ["game_config", "eligibility", "gifting_profile_url"]) expect(properties[f].isVisible).toBe(false);
+    for (const f of ["game_config", "eligibility"]) expect(properties[f].isVisible).toBe(false);
     expect(a.new.before).toBeTypeOf("function");
     expect(a.edit.before).toBeTypeOf("function");
   });
