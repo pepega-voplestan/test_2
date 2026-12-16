@@ -6,10 +6,11 @@ export interface FrontendProps {
 }
 
 /**
- * `events.frontend` → the front end drawn for that event. An event with no frontend gets
- * the generic page. The keys must match FRONTENDS in api/src/events/frontends.js
- * (a unit test checks it); a new front end is a line there and one here (SC-002).
+ * `events.frontend` → the front end drawn for that event and the mechanic it draws. An
+ * event with no frontend gets its mechanic's plain page. The names and mechanics must
+ * match FRONTENDS in api/src/events/frontends.js (a unit test checks it); a new front end
+ * is a line there and one here (SC-002).
  */
-export const frontends: Record<string, React.LazyExoticComponent<ComponentType<FrontendProps>>> = {
-  'winter-wheel': lazy(() => import('./wheel/WheelFrontend')),
+export const frontends: Record<string, { mechanic: string; component: React.LazyExoticComponent<ComponentType<FrontendProps>> }> = {
+  'winter-wheel': { mechanic: 'points', component: lazy(() => import('./mechanics/points/wheel/WheelFrontend')) },
 };

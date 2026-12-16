@@ -1,37 +1,18 @@
 import { getEventBySlug } from "./event-service.js";
 import { getMechanic } from "./mechanics/index.js";
-import { EventError } from "./errors.js";
-import { eventEligibilitySchema, eventParticipationSchema } from "../helpers/validation.js";
+import { getPhase, isVisiblePhase, phaseRefusal } from "./phase.js";
 
-/** Phases a logged-in user can see. `draft` and `hidden` answer 404. */
-export const VISIBLE_PHASES = ["active", "claiming"];
+export { VISIBLE_PHASES, getPhase, isVisiblePhase, phaseRefusal, requirePhase } from "./phase.js";
+import { eventEligibilitySchema } from "../helpers/validation.js";
 
 const ms = (value) => (value ? new Date(value).getTime() : null);
-
-/**
- * The only place that decides an event's phase (data model, phase table). There is no
- * status: a row whose start is empty or still ahead is a draft, and time does the rest.
- * Ranges are half-open [start, end).
- */
-export function getPhase(event, now) {
-  const t = now.getTime();
-  const startsAt = ms(event.starts_at);
-  if (startsAt == null || t < startsAt) return "draft";
-  const endsAt = ms(event.ends_at);
-  if (endsAt == null || t < endsAt) return "active";
-  const claimEndsAt = ms(event.claim_ends_at);
-  if (claimEndsAt == null || t < claimEndsAt) return "claiming";
-  return "hidden";
-}
-
-export const isVisiblePhase = (phase) => VISIBLE_PHASES.includes(phase);
 
 const DATE_ORDER = ["starts_at", "ends_at", "claim_ends_at"];
 
 const DATE_LABELS = {
   starts_at: "«Начало»",
   ends_at: "«Конец»",
-  claim_ends_at: "«Получить приз до»",
+  claim_ends_at: "«Выбрать игру до»",
 };
 
 /** Date-order errors for every save, through any path (FR-012). `[{ field, message }]`. */
@@ -58,15 +39,12 @@ const ELIGIBILITY_LABELS = {
  * live by itself at starts_at, so a save that sets or keeps it must leave a complete
  * event (FR-012). A save with starts_at empty may be incomplete. `[{ field, message }]`.
  */
-export function validateReadiness(event, prizes) {
+export function validateReadiness(event) {
   const errors = validateEventDates(event);
   if (!event.starts_at) return errors;
   if (!event.ends_at) errors.push({ field: "ends_at", message: "Укажите дату конца" });
-  if (!event.claim_ends_at) errors.push({ field: "claim_ends_at", message: "Укажите дату «Получить приз до»" });
-
-  const livePrizes = prizes.filter((p) => !p.retired_at);
-  if (livePrizes.length === 0) errors.push({ field: "prizes", message: "Добавьте хотя бы один приз" });
-  if (livePrizes.some((p) => p.kind === "steam_gift") && !event.gifting_profile_url) {
+  if (!event.claim_ends_at) errors.push({ field: "claim_ends_at", message: "Укажите дату «Выбрать игру до»" });
+  if (!event.gifting_profile_url) {
     errors.push({ field: "gifting_profile_url", message: "Укажите официальный профиль Steam, с которого дарятся игры" });
   }
   if (!eventEligibilitySchema.safeParse(event.eligibility ?? {}).success) {
@@ -74,9 +52,6 @@ export function validateReadiness(event, prizes) {
   }
   for (const [key, value] of Object.entries(event.eligibility ?? {})) {
     if (value === null) errors.push({ field: `eligibility.${key}`, message: ELIGIBILITY_LABELS[key] ?? "Заполните условие участия" });
-  }
-  if (!eventParticipationSchema.safeParse({ top_list_size: event.top_list_size, gifting_profile_url: event.gifting_profile_url ?? null }).success) {
-    errors.push({ field: "top_list_size", message: "Заполните раздел «Участие»" });
   }
 
   let mechanic;
@@ -86,7 +61,7 @@ export function validateReadiness(event, prizes) {
     errors.push({ field: "mechanic", message: "Неизвестная механика события" });
   }
   if (mechanic && !mechanic.configSchema.safeParse(event.game_config).success) {
-    errors.push({ field: "game_config", message: "Правила события заполнены неверно" });
+    errors.push({ field: "game_config", message: "Правила события заполнены неверно (нужна хотя бы одна награда)" });
   }
   return errors;
 }
@@ -101,6 +76,26 @@ const sameTime = (a, b) => ms(a) === ms(b);
  * dates to store: an ends_at a few minutes in the past is clamped to `now`.
  * @returns {{ errors: {field: string, message: string}[], dates: object }}
  */
+/** Key order differs between a parsed form and a value read back from jsonb. */
+const canonical = (v) =>
+  Array.isArray(v) ? v.map(canonical)
+  : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])]))
+  : v;
+export const sameJson = (a, b) => JSON.stringify(canonical(a ?? null)) === JSON.stringify(canonical(b ?? null));
+
+/**
+ * After the start the rules freeze except the mechanic's `editableAfterStart` keys
+ * (FR-004a). Returns the config to store, or an error when anything else changed.
+ */
+export function freezeConfig(mechanic, stored, next) {
+  const editable = mechanic.editableAfterStart ?? [];
+  const strip = (c) => Object.fromEntries(Object.entries(c ?? {}).filter(([k]) => !editable.includes(k)));
+  if (!sameJson(strip(stored), strip(next))) return { error: "Событие уже началось — правила менять нельзя, кроме размера списка лучших" };
+  const merged = { ...stored };
+  for (const key of editable) if (key in (next ?? {})) merged[key] = next[key];
+  return { config: merged };
+}
+
 export function validateAfterStart(before, after, now) {
   const errors = [];
   const dates = {};
@@ -109,9 +104,6 @@ export function validateAfterStart(before, after, now) {
 
   if (after.slug !== undefined && after.slug !== before.slug) {
     errors.push({ field: "slug", message: "Событие уже началось — адрес менять нельзя" });
-  }
-  if (after.mechanic !== undefined && after.mechanic !== before.mechanic) {
-    errors.push({ field: "mechanic", message: "Событие уже началось — механику менять нельзя" });
   }
   for (const key of DATE_ORDER) {
     if (after[key] === undefined || sameTime(after[key], before[key])) continue;
@@ -159,28 +151,3 @@ export function requireEventPhase(...phases) {
   };
 }
 
-export function phaseRefusal(phase) {
-  switch (phase) {
-    case "draft":
-      return "Событие ещё не началось";
-    case "active":
-      return "Событие ещё идёт";
-    case "claiming":
-      return "Событие уже закончилось";
-    default:
-      return "Событие недоступно";
-  }
-}
-
-const PHASE_FIELDS = { starts_at: true, ends_at: true, claim_ends_at: true };
-
-/**
- * Phase check inside a write transaction: the dates are re-read from the row, never taken
- * from the 30 s cache, so a date change (e.g. stopping early) applies at once.
- */
-export async function requirePhase(tx, event, now, phases) {
-  const fresh = await tx.event.findUnique({ where: { id: event.id }, select: PHASE_FIELDS });
-  const phase = getPhase(fresh, now);
-  if (!phases.includes(phase)) throw new EventError(410, phaseRefusal(phase), { phase });
-  return phase;
-}

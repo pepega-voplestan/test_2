@@ -19,7 +19,7 @@ const Components = {
   EventEditor: componentLoader.add("EventEditor", join(__dirname, "admin-event-editor")),
   EventQueue: componentLoader.add("EventQueue", join(__dirname, "admin-event-queue")),
   EventReasonForm: componentLoader.add("EventReasonForm", join(__dirname, "admin-event-reason")),
-  EventMechanicField: componentLoader.add("EventMechanicField", join(__dirname, "admin-event-mechanic")),
+  DateMsk: componentLoader.add("DateMsk", join(__dirname, "admin-date-msk")),
 };
 
 let _dashRedis = null;

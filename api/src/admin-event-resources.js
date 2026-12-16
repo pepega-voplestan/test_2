@@ -4,19 +4,26 @@ import { getModelByName } from "@adminjs/prisma";
 import { prisma } from "./db.js";
 import { clearEventCache } from "./events/event-service.js";
 import { dbClock } from "./events/locks.js";
-import { mechanicOptions } from "./events/mechanics/index.js";
+import { mechanics } from "./events/mechanics/index.js";
 import { FRONTENDS } from "./events/frontends.js";
 import {
   DATE_FIELDS, prepareEventSave, eventActions, awardActions, participantActions,
-  decorateEvents, decorateAwards, decorateParticipants,
+  decorateEvents, decorateAwards, decorateParticipants, awardStatusOptions,
 } from "./admin-event-actions.js";
 
 const NAV = { name: "События", icon: "Gift" };
 const READ_ONLY = { new: { isAccessible: false }, edit: { isAccessible: false }, delete: { isAccessible: false }, bulkDelete: { isAccessible: false } };
 const HIDDEN = { isVisible: false };
+const dateMsk = (components) => ({ edit: components.DateMsk, show: components.DateMsk, list: components.DateMsk });
 const virtual = (position) => ({ type: "string", isVisible: { list: true, show: true, edit: false, filter: false }, position });
 
 const FRONTEND_LABELS = { "winter-wheel": "Зимнее колесо" };
+
+// AdminJS options are static, so every front end is listed with its mechanic; the before hook refuses one of another mechanic.
+const frontendOptions = () => Object.entries(FRONTENDS).map(([value, mechanic]) => ({
+  value, label: `${FRONTEND_LABELS[value] ?? value} (${mechanics[mechanic]?.title ?? mechanic})`,
+}));
+const mechanicOptions = () => Object.entries(mechanics).map(([value, m]) => ({ value, label: m.title }));
 
 /** `before` for the default new / edit: whitelist, validate, freeze (contract, "Event before hook"). */
 export async function eventBeforeSave(request, context) {
@@ -45,20 +52,21 @@ export function eventResources(components) {
         navigation: NAV,
         sort: { sortBy: "created_at", direction: "desc" },
         listProperties: ["title", "slug", "frontend", "phase", ...DATE_FIELDS],
-        showProperties: ["title", "description", "slug", "mechanic", "frontend", "phase", ...DATE_FIELDS, "awards_fixed_at", "unclaimed_forfeited_at", "created_at"],
+        showProperties: ["title", "description", "slug", "mechanic", "frontend", "phase", ...DATE_FIELDS, "awards_fixed_at", "created_at"],
         editProperties: ["title", "description", "mechanic", "slug", "frontend", ...DATE_FIELDS],
         properties: {
           id: { isVisible: false },
           description: { type: "textarea", isRequired: false },
-          mechanic: { availableValues: mechanicOptions(), components: { edit: components.EventMechanicField } },
+          mechanic: { availableValues: mechanicOptions(), description: "Выбирается при создании, потом не меняется." },
           frontend: {
             isRequired: false,
-            availableValues: FRONTENDS.map((value) => ({ value, label: FRONTEND_LABELS[value] ?? value })),
-            description: "Пусто — обычная страница события.",
+            availableValues: frontendOptions(),
+            description: "Пусто — обычная страница события. Оформление должно быть для механики события.",
           },
-          ends_at: { description: "Чтобы остановить идущее событие, поставьте текущее время." },
+          ...Object.fromEntries([...DATE_FIELDS, "awards_fixed_at", "created_at"].map((k) => [k, { components: dateMsk(components) }])),
+          ends_at: { components: dateMsk(components), description: "Чтобы остановить идущее событие, поставьте текущее время." },
           phase: virtual(5),
-          game_config: HIDDEN, eligibility: HIDDEN, gifting_profile_url: HIDDEN, top_list_size: HIDDEN,
+          game_config: HIDDEN, eligibility: HIDDEN, gifting_profile_url: HIDDEN,
         },
         actions: {
           new: { before: eventBeforeSave, after: eventAfterSave },
@@ -72,30 +80,25 @@ export function eventResources(components) {
       },
     },
     {
-      resource: { model: getModelByName("EventPrize"), client: prisma },
-      options: {
-        navigation: NAV,
-        listProperties: ["event", "kind", "title", "award_rule", "price_cap_minor", "quantity", "remaining", "retired_at"],
-        actions: READ_ONLY,
-      },
-    },
-    {
       resource: { model: getModelByName("EventAward"), client: prisma },
       options: {
         navigation: NAV,
         sort: { sortBy: "created_at", direction: "asc" },
-        listProperties: ["user", "prize_label", "game", "price", "target_url", "status_label", "reason", "forfeit_reason"],
-        showProperties: ["user", "prize_label", "game", "price", "target_url", "status_label", "reason", "forfeit_reason", "delivered_at", "created_at"],
+        listProperties: ["event", "user", "reward_label", "game_url", "steam_url", "status_label", "reason"],
+        showProperties: ["event", "user", "reward_label", "game_url", "steam_url", "status_label", "reason", "delivered_at", "created_at"],
+        filterProperties: ["event", "user", "status", "created_at"],
         // Labels come from EVENT_TRANSLATIONS: AdminJS v7 ignores `label` here.
         properties: {
-          prize_label: virtual(1),
-          game: virtual(2),
-          price: virtual(3),
-          target_url: virtual(4),
-          status_label: virtual(5),
-          forfeit_reason: {
-            availableValues: [{ value: "claim_expired", label: "Срок получения истёк" }, { value: "admin", label: "Аннулирован администрацией" }],
-          },
+          reward_label: virtual(1),
+          game_url: virtual(2),
+          steam_url: virtual(3),
+          status_label: virtual(4),
+          status: { availableValues: awardStatusOptions() },
+          reward: HIDDEN,
+          choice: HIDDEN,
+          participant: HIDDEN,
+          delivered_at: { components: dateMsk(components) },
+          created_at: { components: dateMsk(components) },
         },
         actions: {
           ...READ_ONLY,
@@ -109,14 +112,12 @@ export function eventResources(components) {
       resource: { model: getModelByName("EventParticipant"), client: prisma },
       options: {
         navigation: NAV,
-        sort: { sortBy: "points", direction: "desc" },
-        listProperties: ["event", "user", "points", "place", "steam_url", "steam_id", "joined_at"],
-        showProperties: ["event", "user", "points", "place", "steam_url", "steam_id", "reached_points_at", "last_action_at", "joined_at"],
+        sort: { sortBy: "joined_at", direction: "asc" },
+        listProperties: ["event", "user", "steam_url", "steam_id", "joined_at"],
+        showProperties: ["event", "user", "steam_url", "steam_id", "joined_at"],
         properties: {
-          place: virtual(4),
-          steam_url: virtual(5),
-          kind_data: HIDDEN,
-          state: HIDDEN,
+          steam_url: virtual(3),
+          joined_at: { components: dateMsk(components) },
         },
         actions: {
           ...READ_ONLY,
@@ -126,15 +127,7 @@ export function eventResources(components) {
         },
       },
     },
-    {
-      resource: { model: getModelByName("EventAction"), client: prisma },
-      options: {
-        navigation: NAV,
-        sort: { sortBy: "created_at", direction: "desc" },
-        listProperties: ["event", "user", "period_key", "points_delta", "result", "created_at"],
-        actions: READ_ONLY,
-      },
-    },
+    ...Object.values(mechanics).flatMap((m) => m.adminResources()),
   ];
 }
 
@@ -142,38 +135,42 @@ export function eventResources(components) {
  * AdminJS v7 takes button and resource names from the locale, not from `label`.
  * Only the events keys are added, so the rest of the panel keeps its current texts.
  */
-export const EVENT_TRANSLATIONS = {
+export const EVENT_TRANSLATIONS = mergeTranslations({
   actions: {
     configure: "Настроить", queue: "Очередь призов",
     deliver: "Подарено", reject: "Отклонить", forfeit: "Аннулировать", changeSteamProfile: "Сменить профиль Steam",
-    actions: "Ходы →",
+    awards: "Призы →", plays: "Ходы →",
   },
   labels: {
-    Event: "События", EventPrize: "Призы", EventAward: "Выданные призы", EventParticipant: "Участники",
-    EventAction: "Ходы", "События": "События",
+    Event: "События", EventAward: "Выданные призы", EventParticipant: "Участники", "События": "События",
   },
   resources: {
     Event: {
       actions: { new: "Создать событие", edit: "Изменить", show: "Событие", list: "События" },
       properties: {
         title: "Название", description: "Описание", slug: "Адрес (slug)", frontend: "Оформление",
-        mechanic: "Механика", phase: "Фаза", starts_at: "Начало", ends_at: "Конец", claim_ends_at: "Получить приз до",
-        awards_fixed_at: "Призы зафиксированы", unclaimed_forfeited_at: "Неполученные аннулированы", created_at: "Создано",
+        mechanic: "Механика", phase: "Фаза", starts_at: "Начало", ends_at: "Конец", claim_ends_at: "Выбрать игру до",
+        awards_fixed_at: "Призы зафиксированы", created_at: "Создано",
       },
     },
     EventAward: {
       actions: { show: "Приз", list: "Выданные призы" },
       properties: {
-        user: "Участник", prize_label: "Приз", game: "Игра", price: "Цена", target_url: "Профиль Steam",
-        status_label: "Статус", reason: "Причина", forfeit_reason: "Причина аннулирования", delivered_at: "Подарено", created_at: "Создан",
+        event: "Событие", user: "Участник", reward_label: "Награда", game_url: "Игра", steam_url: "Профиль Steam",
+        status: "Статус", status_label: "Статус", reason: "Причина", delivered_at: "Подарено", created_at: "Создан",
       },
     },
     EventParticipant: {
       actions: { show: "Участник", list: "Участники" },
-      properties: {
-        event: "Событие", user: "Пользователь", points: "Очки", place: "Место", steam_url: "Профиль Steam", steam_id: "SteamID64",
-        reached_points_at: "Очки набраны", last_action_at: "Последний ход", joined_at: "Вступил",
-      },
+      properties: { event: "Событие", user: "Пользователь", steam_url: "Профиль Steam", steam_id: "SteamID64", joined_at: "Вступил" },
     },
   },
-};
+}, Object.values(mechanics).map((m) => m.adminTranslations ?? {}));
+
+function mergeTranslations(base, extras) {
+  for (const extra of extras) {
+    Object.assign(base.labels, extra.labels);
+    Object.assign(base.resources, extra.resources);
+  }
+  return base;
+}

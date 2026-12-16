@@ -1,5 +1,7 @@
 # 014 review changes: implementation prompt
 
+> **Folded into the spec on 2026-12-16.** [spec.md](./spec.md), [data-model.md](./data-model.md) and [contracts/](./contracts/) now describe the end state; this file is the record of how the decisions were reached.
+
 Source: engineer review of PR #182, the owner's decisions and the scope cut (2026-12-14). Everything below is decided; do not reopen it. Context: a small blog, one admin, rare events. Keep only what protects prizes and data or would be expensive to add later; cut the rest.
 
 Implement on branch `014-events-platform` as follow-up commits to PR #182.

@@ -217,7 +217,7 @@ describe('NotificationDropdown — event award notifications (feature 014)', () 
     history.replaceState(null, '', '/');
   });
 
-  const event = { title: 'Зима', path: '/winter-sale-2026', prize_title: 'Игра до 5 €', reason: null as string | null, can_claim: true, game_name: null as string | null };
+  const event = { title: 'Зима', path: '/winter-sale-2026' as string | null, reward_title: 'Игра до 5 €', reason: null as string | null, can_choose: true };
   function withEvent(type: string, over: Partial<typeof event> = {}) {
     mockUseNotifications.mockReturnValue({
       ...baseNotificationsContext(),
@@ -233,8 +233,7 @@ describe('NotificationDropdown — event award notifications (feature 014)', () 
 
   it.each([
     ['event_award_pending', {}, 'Вы выиграли «Игра до 5 €» в событии «Зима». Выберите игру'],
-    ['event_award_pending', { can_claim: false }, 'Вы выиграли «Игра до 5 €» в событии «Зима», но выбрать игру уже нельзя'],
-    ['event_award_pending', { game_name: 'Portal' }, 'Вы выиграли «Игра до 5 €» в событии «Зима». Игра: «Portal»'],
+    ['event_award_pending', { can_choose: false }, 'Вы выиграли «Игра до 5 €» в событии «Зима», но выбрать игру уже нельзя'],
     ['event_award_rejected', { reason: 'Нет в регионе' }, 'Выбор для «Игра до 5 €» отклонён. Причина: Нет в регионе. Выберите другую игру'],
     ['event_award_delivered', {}, 'Подарок «Игра до 5 €» отправлен в Steam'],
     ['event_award_forfeited', { reason: 'Нарушение правил' }, 'Приз «Игра до 5 €» аннулирован. Причина: Нарушение правил'],
@@ -247,5 +246,13 @@ describe('NotificationDropdown — event award notifications (feature 014)', () 
     withEvent('event_award_delivered');
     fireEvent.click(screen.getByText(/отправлен в Steam/));
     expect(window.location.pathname).toBe('/winter-sale-2026');
+  });
+
+  it('a hidden event (null path) renders the item without a link, and a click goes nowhere', () => {
+    withEvent('event_award_forfeited', { path: null, can_choose: false });
+    const text = screen.getByText(/аннулирован/);
+    expect(text.closest('a')).toBeNull();
+    fireEvent.click(text);
+    expect(window.location.pathname).toBe('/');
   });
 });

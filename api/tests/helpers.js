@@ -86,9 +86,9 @@ const TABLES = [
   "notification",
   // Events platform (feature 014): children first; every FK to users is RESTRICT.
   "eventAward",
-  "eventAction",
+  "eventPointsSpin",
+  "eventPointsScore",
   "eventParticipant",
-  "eventPrize",
   "event",
   "commentLike",
   "shoutLike",

@@ -1,19 +1,21 @@
 import React, { useRef, useState } from 'react';
-import type { FrontendProps } from '../frontends';
+import type { FrontendProps } from '../../../frontends';
 import WheelSpinner, { type WheelHandle } from './WheelSpinner';
 import WinterBackdrop from './WinterBackdrop';
 import { WinterHeader, WinterProgress, WinterTopList } from './winterSections';
-import { ActionStatus, AwardsSection, EligibilityNotice, errorText, SafetyNote, SteamProfileSection } from '../sections';
-import { pluralize, POINT_FORMS } from '../../utils/plural';
+import { AwardsSection, EligibilityNotice, errorText, SafetyNote, SteamProfileSection } from '../../../sections';
+import { canPlay, PlayStatus } from '../sections';
+import type { PointsPageState } from '../../../../types';
+import { pluralize, POINT_FORMS } from '../../../../utils/plural';
 
 /** The wheel: the `winter-wheel` front end for the points mechanic. */
 const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
-  const state = event.state!;
+  // The registry only routes points events here.
+  const state = event.state as PointsPageState;
   const wheel = useRef<WheelHandle>(null);
   const [spinning, setSpinning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const me = state.me;
-  const canSpin = state.event.phase === 'active' && state.eligibility.eligible && me != null && me.actions_left > 0;
+  const canSpin = canPlay(state);
 
   const spin = async () => {
     setSpinning(true);
@@ -59,7 +61,7 @@ const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
             {message}
           </div>
         )}
-        <ActionStatus event={event} />
+        <PlayStatus event={event} />
       </div>
       <WinterProgress state={state} />
       <AwardsSection event={event} />

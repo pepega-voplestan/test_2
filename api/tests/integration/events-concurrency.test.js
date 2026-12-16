@@ -24,13 +24,13 @@ describe("Events: concurrency (US1, US5)", () => {
     await disconnectDb();
   });
 
-  it("10 parallel actions with different keys give 1 action", async () => {
+  it("10 parallel plays with different keys give 1 spin", async () => {
     const event = await createEvent();
     const { user, agent } = await player(event);
     const results = await Promise.all(Array.from({ length: 10 }, () => agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() })));
     expect(results.filter((r) => r.status === 200)).toHaveLength(1);
     expect(results.filter((r) => r.status === 429)).toHaveLength(9);
-    expect(await prisma().eventAction.count({ where: { user_id: user.id } })).toBe(1);
+    expect(await prisma().eventPointsSpin.count({ where: { user_id: user.id } })).toBe(1);
   });
 
   it("parallel joins: one user gets 1 participant; two users with one Steam profile get 1 between them", async () => {
@@ -57,7 +57,17 @@ describe("Events: concurrency (US1, US5)", () => {
     expect(results.every((r) => r.status === 200)).toBe(true);
     expect(new Set(results.map((r) => JSON.stringify(r.body.result))).size).toBe(1);
     expect(results.filter((r) => r.body.replayed === false)).toHaveLength(1);
-    expect(await prisma().eventAction.count({ where: { user_id: user.id } })).toBe(1);
+    expect(await prisma().eventPointsSpin.count({ where: { user_id: user.id } })).toBe(1);
+  });
+
+  it("parallel plays keep the score equal to the sum of the spins", async () => {
+    const event = await createEvent({ game_config: { allowance: { per_period: 20, period: "calendar_day" } } });
+    const { user, agent } = await player(event);
+    await Promise.all(Array.from({ length: 20 }, () => agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() })));
+    const spins = await prisma().eventPointsSpin.findMany({ where: { event_id: event.id, user_id: user.id } });
+    const score = await prisma().eventPointsScore.findUnique({ where: { event_id_user_id: { event_id: event.id, user_id: user.id } } });
+    expect(spins).toHaveLength(20);
+    expect(score.points).toBe(spins.reduce((sum, s) => sum + s.points, 0));
   });
 
   describe("hard stop at ends_at (FR-013, R3)", () => {
@@ -88,7 +98,7 @@ describe("Events: concurrency (US1, US5)", () => {
       throw new Error("act never waited on the lock");
     }
 
-    it("actions fired across the boundary: none is recorded at or after ends_at, every refusal is 410", async () => {
+    it("plays fired across the boundary: none is recorded at or after ends_at, every refusal is 410", async () => {
       const endsAt = new Date(Date.now() + 300);
       const event = await createEvent({ game_config: MANY, ends_at: endsAt });
       const { user, agent } = await player(event);
@@ -97,7 +107,7 @@ describe("Events: concurrency (US1, US5)", () => {
       while (Date.now() < until) statuses.push((await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() })).status);
       expect(statuses.every((s) => s === 200 || s === 410)).toBe(true);
       expect(statuses).toContain(410);
-      const late = await prisma().eventAction.count({ where: { user_id: user.id, created_at: { gte: endsAt } } });
+      const late = await prisma().eventPointsSpin.count({ where: { user_id: user.id, created_at: { gte: endsAt } } });
       expect(late).toBe(0);
     });
 
@@ -114,7 +124,7 @@ describe("Events: concurrency (US1, US5)", () => {
       await lock.done;
       const res = await pending;
       expect(res.status).toBe(410);
-      expect(await prisma().eventAction.count({ where: { user_id: user.id } })).toBe(0);
+      expect(await prisma().eventPointsSpin.count({ where: { user_id: user.id } })).toBe(0);
     });
 
     it("created_at is the clock read after the lock, not the transaction start", async () => {
@@ -129,8 +139,8 @@ describe("Events: concurrency (US1, US5)", () => {
       lock.release();
       await lock.done;
       expect((await pending).status).toBe(200);
-      const action = await prisma().eventAction.findFirst({ where: { user_id: user.id } });
-      expect(action.created_at.getTime()).toBeGreaterThanOrEqual(beforeRelease.getTime());
+      const spin = await prisma().eventPointsSpin.findFirst({ where: { user_id: user.id } });
+      expect(spin.created_at.getTime()).toBeGreaterThanOrEqual(beforeRelease.getTime());
     });
 
     it("a retry with a used key after ends_at returns the stored result, not 410", async () => {

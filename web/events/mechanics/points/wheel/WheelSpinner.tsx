@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
-import type { EventOutcome } from '../../types';
+import type { PointsOutcome } from '../../../../types';
 import { computeSlices, easeOutCubic, landingRotation, slicePath } from './slices';
 
 export interface WheelHandle {
@@ -23,7 +23,7 @@ const JACKPOT_COLOR = '#facc15';
  * Draws the outcomes as slices and animates by writing the transform directly (no
  * re-render per frame). It only ever shows a result the server already recorded.
  */
-const WheelSpinner = forwardRef<WheelHandle, { outcomes: EventOutcome[] }>(({ outcomes }, ref) => {
+const WheelSpinner = forwardRef<WheelHandle, { outcomes: PointsOutcome[] }>(({ outcomes }, ref) => {
   const slices = useMemo(() => computeSlices(outcomes.map((o) => o.weight)), [outcomes]);
   const rotor = useRef<SVGGElement>(null);
   const rotation = useRef(0);

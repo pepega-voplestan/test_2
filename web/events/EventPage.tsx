@@ -1,73 +1,13 @@
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useEvent, type UseEvent } from './useEvent';
+import { useEvent } from './useEvent';
 import { frontends } from './frontends';
+import { mechanicPages } from './mechanics';
 import EventNotFound from './EventNotFound';
-import {
-  ActionStatus,
-  AwardsSection,
-  EligibilityNotice,
-  errorText,
-  EventHeader,
-  ProgressSection,
-  SafetyNote,
-  SteamProfileSection,
-  TopList,
-} from './sections';
-import { pluralize, POINT_FORMS } from '../utils/plural';
-
-const button =
-  'px-5 py-2.5 text-base font-semibold text-th-text bg-th-ring/10 hover:bg-th-ring/20 rounded-lg transition-colors disabled:opacity-50';
-
-/** The generic event page: every event without its own front end (FR-009). */
-export const GenericEventPage: React.FC<{ event: UseEvent }> = ({ event }) => {
-  const state = event.state!;
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const me = state.me;
-  const canAct = state.event.phase === 'active' && state.eligibility.eligible && me != null && me.actions_left > 0;
-
-  return (
-    <>
-      <EventHeader state={state} />
-      <EligibilityNotice state={state} />
-      <SteamProfileSection event={event} />
-      {canAct && (
-        <div className="mb-4">
-          <button
-            className={button}
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              setMessage(null);
-              try {
-                const res = await event.act();
-                setMessage(`${res.result.label}: +${pluralize(res.result.points, POINT_FORMS)}`);
-                await event.settle();
-              } catch (err) {
-                setMessage(errorText(err));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            Сделать ход
-          </button>
-          {message && <div className="text-sm text-th-text-3 mt-2">{message}</div>}
-        </div>
-      )}
-      <ActionStatus event={event} />
-      <ProgressSection state={state} />
-      <AwardsSection event={event} />
-      <TopList state={state} />
-      <SafetyNote state={state} />
-    </>
-  );
-};
 
 const Loading: React.FC = () => <div className="text-th-text-4 text-center py-10">Загрузка…</div>;
 
-/** Shown when the server names a front end this build does not have (FR-009). */
+/** Shown when the server names a front end (or mechanic) this build does not have, or one of another mechanic (FR-009). */
 const FrontendMissing: React.FC<{ name: string }> = ({ name }) => {
   useEffect(() => {
     console.error(`[Events] Unknown frontend "${name}"; check web/events/frontends.ts`);
@@ -86,10 +26,14 @@ const EventBySlug: React.FC<{ slug: string }> = ({ slug }) => {
   if (event.loading) return <Loading />;
   if (event.notFound) return <EventNotFound />;
   if (!event.state) return <div className="text-th-text-4 text-center py-10">{event.loadError}</div>;
-  const name = event.state.event.frontend;
-  if (!name) return <GenericEventPage event={event} />;
-  const Frontend = frontends[name];
-  if (!Frontend) return <FrontendMissing name={name} />;
+  const { frontend: name, mechanic } = event.state.event;
+  if (!name) {
+    const Page = mechanicPages[mechanic];
+    return Page ? <Page event={event} /> : <FrontendMissing name={mechanic} />;
+  }
+  const entry = frontends[name];
+  if (!entry || entry.mechanic !== mechanic) return <FrontendMissing name={name} />;
+  const Frontend = entry.component;
   return (
     <Suspense fallback={<Loading />}>
       <Frontend event={event} />

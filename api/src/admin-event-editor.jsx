@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { ApiClient, useNotice } from "adminjs";
 import { Box, H4, Text, Button, Label, Input } from "@adminjs/design-system";
+import { toMskInput, fromMskInput } from "./admin-msk-time.js";
 
 /*
  * «Настроить» (R11), before and after the start. Draws every section from the descriptors
  * the action returns, so a new mechanic brings its own form and needs no change here.
- * After the start the rules are read-only and the server enforces the prize limits.
+ * After the start the rules are read-only except the mechanic's `editableAfterStart` keys;
+ * the server enforces the same.
  */
 
 const api = new ApiClient();
@@ -33,8 +35,8 @@ function setAt(obj, path, value) {
 }
 
 const num = (v) => (v === "" || v == null ? null : Number(v));
-const toLocalInput = (iso) => (iso ? new Date(iso).toISOString().slice(0, 16) : "");
-const fromLocalInput = (v) => (v ? new Date(`${v}:00Z`).toISOString() : null);
+const toMoney = (minor) => (minor == null ? "" : minor / 100);
+const fromMoney = (v) => (v === "" || v == null ? null : Math.round(Number(v) * 100));
 
 const ErrorText = ({ errors, path }) => (errors[path] ? <Text color="error" mt="sm" style={{ fontSize: 12 }}>{errors[path]}</Text> : null);
 
@@ -56,14 +58,14 @@ function Field({ field, value, onChange, disabled, errors, path }) {
       );
       break;
     case "datetime":
-      control = <Input type="datetime-local" value={toLocalInput(value)} onChange={(e) => onChange(fromLocalInput(e.target.value))} {...common} />;
+      control = <Input type="datetime-local" value={toMskInput(value)} onChange={(e) => onChange(fromMskInput(e.target.value))} {...common} />;
       break;
     default:
       control = <Input value={value ?? ""} onChange={(e) => onChange(field.nullable && e.target.value === "" ? null : e.target.value)} {...common} />;
   }
   return (
     <Box mb="lg">
-      <Label>{field.label}</Label>
+      <Label>{field.label}{field.type === "datetime" && field.label ? " (МСК)" : ""}</Label>
       {control}
       <ErrorText errors={errors} path={path} />
     </Box>
@@ -76,7 +78,7 @@ function OptionalField({ field, group, onChange, disabled, errors, path }) {
   return (
     <Box mb="lg">
       <Label>
-        <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked ? null : undefined)} /> {field.label}
+        <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked ? null : undefined)} /> {field.label}{field.type === "datetime" ? " (МСК)" : ""}
       </Label>
       {on && <Field field={{ ...field, label: "" }} value={group[field.key]} onChange={onChange} disabled={disabled} errors={errors} path={path} />}
       {!on && <ErrorText errors={errors} path={path} />}
@@ -84,16 +86,50 @@ function OptionalField({ field, group, onChange, disabled, errors, path }) {
   );
 }
 
+/**
+ * One cell of a rows field. `money` edits a minor-unit value in whole units; `oneOf` picks
+ * which one of several keys the row has (e.g. a reward by points or by place) and its value.
+ */
+function Cell({ column, row, disabled, onChange }) {
+  const set = (key, v) => onChange({ ...row, [key]: v });
+  switch (column.type) {
+    case "checkbox":
+      return <input type="checkbox" checked={Boolean(row[column.key])} disabled={disabled} onChange={(e) => set(column.key, e.target.checked)} />;
+    case "number":
+      return <Input type="number" min={column.min} value={row[column.key] ?? ""} disabled={disabled} onChange={(e) => set(column.key, num(e.target.value))} />;
+    case "money":
+      return <Input type="number" step="0.01" min="0" value={toMoney(row[column.key])} disabled={disabled} onChange={(e) => set(column.key, fromMoney(e.target.value))} />;
+    case "oneOf": {
+      const current = column.options.find((o) => row[o.key] != null) ?? column.options[0];
+      const pick = (key) => {
+        const next = { ...row };
+        for (const o of column.options) delete next[o.key];
+        next[key] = row[current.key] ?? 1;
+        onChange(next);
+      };
+      return (
+        <Box flex style={{ gap: 6 }}>
+          <select value={current.key} disabled={disabled} onChange={(e) => pick(e.target.value)} style={{ ...selectStyle, width: "auto" }}>
+            {column.options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+          </select>
+          <Input type="number" min={1} value={row[current.key] ?? ""} disabled={disabled} onChange={(e) => set(current.key, num(e.target.value))} style={{ width: 100 }} />
+        </Box>
+      );
+    }
+    default:
+      return <Input value={row[column.key] ?? ""} disabled={disabled} onChange={(e) => set(column.key, e.target.value)} />;
+  }
+}
+
 function RowsField({ field, rows, onChange, disabled, errors, path }) {
   const total = (rows ?? []).reduce((s, r) => s + (Number(r[field.showChance]) || 0), 0);
-  const update = (i, key, v) => onChange(rows.map((r, j) => (j === i ? { ...r, [key]: v } : r)));
   return (
     <Box mb="lg">
       <Label>{field.label}</Label>
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
           <tr>
-            {field.columns.map((c) => <th key={c.key} style={{ textAlign: "left", fontSize: 12, padding: 4 }}>{c.label}</th>)}
+            {field.columns.map((c) => <th key={c.key ?? c.label} style={{ textAlign: "left", fontSize: 12, padding: 4 }}>{c.label}</th>)}
             {field.showChance && <th style={{ textAlign: "right", fontSize: 12, padding: 4 }}>Шанс</th>}
             <th />
           </tr>
@@ -102,14 +138,9 @@ function RowsField({ field, rows, onChange, disabled, errors, path }) {
           {(rows ?? []).map((row, i) => (
             <tr key={i}>
               {field.columns.map((c) => (
-                <td key={c.key} style={{ padding: 4 }}>
-                  {c.type === "checkbox" ? (
-                    <input type="checkbox" checked={Boolean(row[c.key])} disabled={disabled} onChange={(e) => update(i, c.key, e.target.checked)} />
-                  ) : (
-                    <Input type={c.type === "number" ? "number" : "text"} min={c.min} value={row[c.key] ?? ""} disabled={disabled}
-                      onChange={(e) => update(i, c.key, c.type === "number" ? num(e.target.value) : e.target.value)} />
-                  )}
-                  <ErrorText errors={errors} path={`${path}.${i}.${c.key}`} />
+                <td key={c.key ?? c.label} style={{ padding: 4 }}>
+                  <Cell column={c} row={row} disabled={disabled} onChange={(next) => onChange(rows.map((r, j) => (j === i ? next : r)))} />
+                  {(c.key ? [c.key] : c.options.map((o) => o.key)).map((k) => <ErrorText key={k} errors={errors} path={`${path}.${i}.${k}`} />)}
                 </td>
               ))}
               {field.showChance && (
@@ -126,74 +157,6 @@ function RowsField({ field, rows, onChange, disabled, errors, path }) {
       </table>
       {!disabled && <Button size="sm" type="button" mt="default" onClick={() => onChange([...(rows ?? []), { ...field.newRow }])}>Добавить строку</Button>}
       <ErrorText errors={errors} path={path} />
-    </Box>
-  );
-}
-
-const NEW_PRIZE = { kind: "steam_gift", title: "", quantity: null, price_cap_minor: 500, currency: "EUR", award_rule: { type: "milestone", threshold: 300 }, meta: { store_country: "nl" } };
-
-function PrizesSection({ form, prizes, onChange, started, errors }) {
-  // After the start a prize can only get a higher cap, more stock or a new title.
-  const disabled = started;
-  const update = (i, patch) => onChange(prizes.map((p, j) => (j === i ? { ...p, ...patch } : p)));
-  return (
-    <Box variant="card" p="lg" mb="xl">
-      <H4>{form.section}</H4>
-      {prizes.map((p, i) => (
-        <Box key={p.id ?? `new-${i}`} mb="lg" p="default" style={{ border: "1px solid #ddd", borderRadius: 6 }}>
-          <Box flex style={{ gap: 12, flexWrap: "wrap" }}>
-            <Box style={{ flex: "2 1 200px" }}>
-              <Label>Название</Label>
-              <Input value={p.title} onChange={(e) => update(i, { title: e.target.value })} style={{ width: "100%" }} />
-              <ErrorText errors={errors} path={`prizes.${i}.title`} />
-            </Box>
-            <Box style={{ flex: "1 1 140px" }}>
-              <Label>Тип</Label>
-              <select value={p.kind} disabled={disabled} onChange={(e) => update(i, { kind: e.target.value })} style={selectStyle}>
-                {form.kinds.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-              </select>
-            </Box>
-            <Box style={{ flex: "1 1 140px" }}>
-              <Label>Правило</Label>
-              <select value={p.award_rule.type} disabled={disabled} style={selectStyle}
-                onChange={(e) => update(i, { award_rule: e.target.value === "top" ? { type: "top", rank: 1 } : { type: "milestone", threshold: 300 } })}>
-                <option value="milestone">За порог очков</option>
-                <option value="top">За место в конце</option>
-              </select>
-            </Box>
-            <Box style={{ flex: "1 1 100px" }}>
-              <Label>{p.award_rule.type === "top" ? "Место" : "Порог, очков"}</Label>
-              <Input type="number" disabled={disabled} value={p.award_rule.type === "top" ? p.award_rule.rank : p.award_rule.threshold}
-                onChange={(e) => update(i, { award_rule: p.award_rule.type === "top" ? { type: "top", rank: num(e.target.value) } : { type: "milestone", threshold: num(e.target.value) } })} />
-              <ErrorText errors={errors} path={`prizes.${i}.award_rule`} />
-              <ErrorText errors={errors} path={`prizes.${i}.award_rule.${p.award_rule.type === "top" ? "rank" : "threshold"}`} />
-            </Box>
-            <Box style={{ flex: "1 1 100px" }}>
-              <Label>Лимит цены, {p.currency}</Label>
-              <Input type="number" step="0.01" min="0" value={p.price_cap_minor / 100}
-                onChange={(e) => update(i, { price_cap_minor: Math.round(Number(e.target.value) * 100) })} />
-              <ErrorText errors={errors} path={`prizes.${i}.price_cap_minor`} />
-            </Box>
-            <Box style={{ flex: "1 1 100px" }}>
-              <Label>Количество</Label>
-              <Input type="number" min="1" placeholder="без лимита" value={p.quantity ?? ""} onChange={(e) => update(i, { quantity: num(e.target.value) })} />
-              <ErrorText errors={errors} path={`prizes.${i}.quantity`} />
-            </Box>
-            {p.kind === "steam_gift" && (
-              <Box style={{ flex: "1 1 160px" }}>
-                <Label>Страна магазина</Label>
-                <select value={p.meta?.store_country ?? "nl"} disabled={disabled} onChange={(e) => update(i, { meta: { ...p.meta, store_country: e.target.value } })} style={selectStyle}>
-                  {form.storeCountries.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                </select>
-              </Box>
-            )}
-          </Box>
-          <ErrorText errors={errors} path={`prizes.${i}`} />
-          {!disabled && <Button size="sm" variant="text" type="button" onClick={() => onChange(prizes.filter((_, j) => j !== i))}>Убрать приз</Button>}
-        </Box>
-      ))}
-      {Object.entries(errors).filter(([k]) => k.startsWith("prizes.retire.")).map(([k, m]) => <Text key={k} color="error">{m}</Text>)}
-      {!disabled && <Button type="button" onClick={() => onChange([...prizes, { ...NEW_PRIZE }])}>Добавить приз</Button>}
     </Box>
   );
 }
@@ -219,7 +182,7 @@ const EventEditor = (props) => {
   }, [record.id, action.name]);
 
   if (!state || !values) return <Box p="xl"><Text>Загрузка…</Text></Box>;
-  const rulesDisabled = state.started;
+  const ruleDisabled = (key) => state.started && !state.editableAfterStart.includes(key.split(".")[0]);
 
   const save = async () => {
     setSaving(true);
@@ -244,17 +207,17 @@ const EventEditor = (props) => {
     <Box p="xl">
       {state.started && (
         <Text mb="lg">
-          Событие уже началось: правила игры менять нельзя, у призов можно только поднять лимит, добавить количество или поменять название.
-          Условия участия, размер топа и профиль для подарков можно менять.
+          Событие уже началось: правила и награды менять нельзя, кроме размера списка лучших.
+          Условия участия и профиль для подарков можно менять.
         </Text>
       )}
 
       {sectionBox(state.mechanicForm.section, state.mechanicForm.fields.map((f) =>
         f.type === "rows" ? (
-          <RowsField key={f.key} field={f} rows={getAt(values.game_config, f.key)} disabled={rulesDisabled} errors={errors} path={`game_config.${f.key}`}
+          <RowsField key={f.key} field={f} rows={getAt(values.game_config, f.key)} disabled={ruleDisabled(f.key)} errors={errors} path={`game_config.${f.key}`}
             onChange={(rows) => setValues({ ...values, game_config: setAt(values.game_config, f.key, rows) })} />
         ) : (
-          <Field key={f.key} field={f} value={getAt(values.game_config, f.key)} disabled={rulesDisabled} errors={errors} path={`game_config.${f.key}`}
+          <Field key={f.key} field={f} value={getAt(values.game_config, f.key)} disabled={ruleDisabled(f.key)} errors={errors} path={`game_config.${f.key}`}
             onChange={(v) => setValues({ ...values, game_config: setAt(values.game_config, f.key, v) })} />
         ),
       ))}
@@ -273,8 +236,6 @@ const EventEditor = (props) => {
         if (f.optional) return <OptionalField key={f.key} field={f} group={group} errors={errors} path={path} onChange={setGroup} />;
         return <Field key={f.key} field={f} value={getAt(group, f.key)} errors={errors} path={path} onChange={setGroup} />;
       })))}
-
-      <PrizesSection form={state.prizeForm} prizes={values.prizes} started={state.started} errors={errors} onChange={(prizes) => setValues({ ...values, prizes })} />
 
       {Object.keys(errors).length > 0 && (
         <Box variant="card" p="lg" mb="xl">

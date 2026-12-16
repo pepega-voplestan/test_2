@@ -242,7 +242,7 @@ export const eventSlugSchema = z.string()
   .refine((v) => !RESERVED_EVENT_SLUGS.includes(v), { message: "Этот адрес занят разделом сайта" })
   .refine((v) => !RESERVED_EVENT_SLUG_PREFIXES.some((p) => v.startsWith(p)), { message: "Адрес не может начинаться с admin или workers" });
 
-export const eventFrontendSchema = z.enum(FRONTENDS, { message: "Неизвестное оформление события" }).nullable();
+export const eventFrontendSchema = z.enum(Object.keys(FRONTENDS), { message: "Неизвестное оформление события" }).nullable();
 
 const isoDate = z.string().datetime({ offset: true, message: "Неверная дата" });
 
@@ -257,9 +257,8 @@ const steamProfileUrl = z.string().max(300).refine(
   { message: "Нужна ссылка на профиль Steam (steamcommunity.com/id/… или /profiles/…)" },
 ).transform((v) => normalizeSocialUrl("steam", v));
 
-/** The «Участие» section of «Настроить». */
-export const eventParticipationSchema = z.object({
-  top_list_size: z.number().int().min(0, { message: "Размер топа: от 0 до 50" }).max(50, { message: "Размер топа: от 0 до 50" }),
+/** The «Выдача» section of «Настроить». */
+export const eventGiftingSchema = z.object({
   gifting_profile_url: steamProfileUrl.nullable(),
 }).strict();
 
@@ -295,26 +294,8 @@ export const steamProfileBodySchema = z.object({
   return { url: parsed.url, steam_id: parsed.steamId };
 });
 
-export const prizeAwardRuleSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("milestone"), threshold: z.number().int().min(1, { message: "Порог — не меньше 1 очка" }) }).strict(),
-  z.object({ type: z.literal("top"), rank: z.number().int().min(1, { message: "Место — не меньше 1" }).max(100) }).strict(),
-]);
-
-/** One prize row of the admin form. `id` is present for an existing prize (upsert by id). */
-export const prizeFormSchema = z.object({
-  id: z.string().uuid().optional(),
-  kind: z.string().min(1),
-  title: z.string().trim().min(1, { message: "Укажите название приза" }).max(120, { message: "Название приза: до 120 символов" }),
-  quantity: z.number().int().min(1, { message: "Количество — не меньше 1, или пусто для безлимита" }).nullable(),
-  price_cap_minor: z.number().int().min(1, { message: "Лимит цены — больше нуля" }).max(10_000_000),
-  currency: z.string().regex(/^[A-Z]{3}$/, { message: "Валюта: три заглавные буквы, например EUR" }),
-  award_rule: prizeAwardRuleSchema,
-  meta: z.record(z.unknown()).default({}),
-}).strict();
-
 export const actBodySchema = z.object({
   idempotency_key: z.string().uuid({ message: "Неверный ключ запроса" }),
-  input: z.record(z.unknown()).default({}),
 });
 
 export const steamChoiceBodySchema = z.object({

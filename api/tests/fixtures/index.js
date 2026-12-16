@@ -282,6 +282,8 @@ export async function createVerificationCode(overrides = {}) {
 
 const HOUR = 60 * 60 * 1000;
 
+export const DEFAULT_REWARDS = [{ min_points: 300, title: "Игра до 5 €", cap_minor: 500 }];
+
 export const DEFAULT_EVENT_CONFIG = {
   allowance: { per_period: 1, period: "calendar_day" },
   source: {
@@ -291,15 +293,20 @@ export const DEFAULT_EVENT_CONFIG = {
       { label: "+20", points: 20, weight: 1, jackpot: false },
     ],
   },
+  rewards: DEFAULT_REWARDS,
+  top_list_size: 10,
 };
 
-/** An event that is active now: started 1 h ago, ends in 1 h, claiming 1 h after that. */
+/**
+ * An event that is active now: started 1 h ago, ends in 1 h, claiming 1 h after that.
+ * `rewards` and `top_list_size` are shortcuts into `game_config`.
+ */
 export async function createEvent(overrides = {}) {
   const prisma = getTestPrisma();
   const t = Date.now();
   const id = overrides.id || uuid();
-  const { prizes, ...rest } = overrides;
-  const event = await prisma.event.create({
+  const { rewards, top_list_size, game_config, ...rest } = overrides;
+  return prisma.event.create({
     data: {
       id,
       slug: `ev-${id.slice(0, 8)}`,
@@ -308,33 +315,15 @@ export async function createEvent(overrides = {}) {
       starts_at: new Date(t - HOUR),
       ends_at: new Date(t + HOUR),
       claim_ends_at: new Date(t + 2 * HOUR),
-      game_config: DEFAULT_EVENT_CONFIG,
+      game_config: {
+        ...DEFAULT_EVENT_CONFIG,
+        ...game_config,
+        ...(rewards ? { rewards } : {}),
+        ...(top_list_size !== undefined ? { top_list_size } : {}),
+      },
       eligibility: {},
       gifting_profile_url: "https://steamcommunity.com/id/vopley",
-      top_list_size: 10,
       ...rest,
-    },
-  });
-  for (const prize of prizes ?? []) await createPrize(id, prize);
-  return event;
-}
-
-export async function createPrize(eventId, overrides = {}) {
-  const prisma = getTestPrisma();
-  const quantity = overrides.quantity ?? null;
-  return prisma.eventPrize.create({
-    data: {
-      id: overrides.id || uuid(),
-      event_id: eventId,
-      kind: "steam_gift",
-      title: overrides.title || "Игра до 5 €",
-      quantity,
-      remaining: overrides.remaining ?? quantity,
-      price_cap_minor: overrides.price_cap_minor ?? 500,
-      currency: "EUR",
-      award_rule: overrides.award_rule || { type: "milestone", threshold: 300 },
-      meta: overrides.meta || { store_country: "nl" },
-      retired_at: overrides.retired_at ?? null,
     },
   });
 }
@@ -349,23 +338,38 @@ export function nextSteamId() {
 
 export const steamProfileUrl = (steamId) => `https://steamcommunity.com/profiles/${steamId}`;
 
+/** A participant of a points event, with its score row (as the mechanic's onJoin creates it). */
 export async function createParticipant(eventId, userId, overrides = {}) {
   const prisma = getTestPrisma();
   const steamId = overrides.steamId ?? nextSteamId();
-  return prisma.eventParticipant.create({
+  const participant = await prisma.eventParticipant.create({
     data: {
       id: overrides.id || uuid(),
       event_id: eventId,
       user_id: userId,
       steam_id: steamId,
-      points: overrides.points ?? 0,
-      reached_points_at: overrides.reached_points_at ?? (overrides.points ? new Date() : null),
-      kind_data: { steam: { url: steamProfileUrl(steamId) } },
       joined_at: overrides.joined_at || new Date(),
     },
   });
+  await prisma.eventPointsScore.create({
+    data: {
+      event_id: eventId,
+      user_id: userId,
+      points: overrides.points ?? 0,
+      reached_points_at: overrides.reached_points_at ?? (overrides.points ? new Date() : null),
+    },
+  });
+  return participant;
 }
 
+export async function setPoints(eventId, userId, points, reachedAt = new Date()) {
+  return getTestPrisma().eventPointsScore.update({
+    where: { event_id_user_id: { event_id: eventId, user_id: userId } },
+    data: { points, reached_points_at: points > 0 ? reachedAt : null },
+  });
+}
+
+/** An award; the participant must exist (composite FK). `reward` defaults to the first default reward. */
 export async function createAward(overrides = {}) {
   const prisma = getTestPrisma();
   return prisma.eventAward.create({
@@ -373,27 +377,11 @@ export async function createAward(overrides = {}) {
       id: overrides.id || uuid(),
       event_id: overrides.eventId,
       user_id: overrides.userId,
-      prize_id: overrides.prizeId,
+      reward: overrides.reward || DEFAULT_REWARDS[0],
       status: overrides.status || "pending_choice",
       choice: overrides.choice ?? undefined,
-      target: overrides.target || {},
       reason: overrides.reason ?? null,
-      forfeit_reason: overrides.forfeit_reason ?? null,
       delivered_at: overrides.delivered_at ?? null,
     },
-  });
-}
-
-/**
- * Point the mocked `lookupPrice` at fixed answers. The calling test file must mock the module:
- *   vi.mock("../../src/helpers/steam.js", async (orig) => ({ ...(await orig()), lookupPrice: vi.fn() }));
- * @param {Record<number, { priceMinor: number, currency?: string, name?: string } | "fail">} prices
- */
-export async function stubSteamPrice(prices) {
-  const steam = await import("../../src/helpers/steam.js");
-  steam.lookupPrice.mockImplementation(async (appId) => {
-    const answer = prices[appId];
-    if (!answer || answer === "fail") return { ok: false, reason: "network" };
-    return { ok: true, priceMinor: answer.priceMinor, currency: answer.currency || "EUR", name: answer.name || `Игра ${appId}` };
   });
 }

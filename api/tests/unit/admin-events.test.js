@@ -44,15 +44,17 @@ describe("events admin resources", () => {
   });
 
   it("registers every event resource", () => {
-    for (const name of ["Event", "EventPrize", "EventAward", "EventParticipant", "EventAction"]) {
+    for (const name of ["Event", "EventAward", "EventParticipant", "EventPointsScore", "EventPointsSpin"]) {
       expect(resource(name)).toBeTruthy();
     }
+    expect(resource("EventPrize")).toBeUndefined();
+    expect(resource("EventAction")).toBeUndefined();
     expect(resource("EventAuditLog")).toBeUndefined();
     expect(resource("EventEmailOutbox")).toBeUndefined();
   });
 
   it("never deletes: delete and bulkDelete are off everywhere, new only on Event", () => {
-    for (const name of ["Event", "EventPrize", "EventAward", "EventParticipant", "EventAction"]) {
+    for (const name of ["Event", "EventAward", "EventParticipant", "EventPointsScore", "EventPointsSpin"]) {
       const a = resource(name).options.actions;
       expect(a.delete.isAccessible).toBe(false);
       expect(a.bulkDelete.isAccessible).toBe(false);
@@ -64,7 +66,7 @@ describe("events admin resources", () => {
     const { actions: a, properties } = resource("Event").options;
     for (const name of ["configure", "queue"]) expect(a[name]).toBeTruthy();
     for (const name of ["override", "publish", "cancel", "recalculateWinners"]) expect(a[name]).toBeUndefined();
-    for (const f of ["game_config", "eligibility", "gifting_profile_url", "top_list_size"]) expect(properties[f].isVisible).toBe(false);
+    for (const f of ["game_config", "eligibility", "gifting_profile_url"]) expect(properties[f].isVisible).toBe(false);
     expect(a.new.before).toBeTypeOf("function");
     expect(a.edit.before).toBeTypeOf("function");
   });
@@ -80,14 +82,18 @@ describe("events admin resources", () => {
   it("the frontend is picked from the known list", () => {
     const { editProperties, properties } = resource("Event").options;
     expect(editProperties).toContain("frontend");
-    expect(properties.frontend.availableValues.map((v) => v.value)).toEqual(["winter-wheel"]);
+    expect(properties.frontend.availableValues).toEqual([{ value: "winter-wheel", label: "Зимнее колесо (Очки)" }]);
+  });
+
+  it("event dates are shown and edited in Moscow time", () => {
+    const { properties } = resource("Event").options;
+    for (const f of ["starts_at", "ends_at", "claim_ends_at"]) expect(properties[f].components).toEqual({ edit: "DateMsk", show: "DateMsk", list: "DateMsk" });
   });
 
   it("the create form offers the mechanic, listing every registered mechanic by its Russian name", () => {
     const { editProperties, properties } = resource("Event").options;
     expect(editProperties).toContain("mechanic");
     expect(properties.mechanic.availableValues).toEqual([{ value: "points", label: "Очки" }]);
-    expect(properties.mechanic.components.edit).toBe("EventMechanicField");
   });
 
   it("Award and Participant actions are registered", () => {
@@ -95,8 +101,29 @@ describe("events admin resources", () => {
     for (const name of ["deliver", "reject", "forfeit", "changeSteamProfile"]) expect(award[name]).toBeTruthy();
     for (const name of ["manualCheck", "checkPrices"]) expect(award[name]).toBeUndefined();
     const participant = resource("EventParticipant").options.actions;
-    expect(participant.actions).toBeTruthy();
+    for (const name of ["awards", "plays"]) expect(participant[name]).toBeTruthy();
     for (const name of ["disqualify", "reinstate", "changeTarget"]) expect(participant[name]).toBeUndefined();
+  });
+
+  it("the Award list has no price or forfeit reason; Participants have no points or place", () => {
+    const award = resource("EventAward").options;
+    expect(award.listProperties).toEqual(["event", "user", "reward_label", "game_url", "steam_url", "status_label", "reason"]);
+    const participant = resource("EventParticipant").options;
+    for (const f of ["points", "place"]) expect(participant.listProperties).not.toContain(f);
+  });
+
+  it("«Очки» lists participant, points and when they were reached, by points, with no place; both views are read-only", () => {
+    const scores = resource("EventPointsScore").options;
+    expect(scores.listProperties).toEqual(["event", "user", "points", "reached_points_at"]);
+    expect(scores.sort).toEqual({ sortBy: "points", direction: "desc" });
+    expect(resource("EventPointsSpin").options.actions.edit.isAccessible).toBe(false);
+  });
+
+  it("the participant links go to their awards and their plays", async () => {
+    const a = resource("EventParticipant").options.actions;
+    const ctx = context({ id: "p1", event: "e1", user: "u1" });
+    expect((await a.awards.handler({}, {}, ctx)).redirectUrl).toBe("/admin/resources/EventAward?filters.event=e1&filters.user=u1");
+    expect((await a.plays.handler({}, {}, ctx)).redirectUrl).toBe("/admin/resources/EventPointsSpin?filters.event=e1&filters.user=u1");
   });
 
   it("«Подарено», «Отклонить» are offered only for a chosen award; «Аннулировать» for any live one", () => {

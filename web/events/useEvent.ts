@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { EventActResult, EventPageState } from '../types';
+import type { EventPageState, PointsPlayResult } from '../types';
 
 export class EventRequestError extends Error {
   constructor(
@@ -24,7 +24,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 /**
- * The event page state, straight from the server. Not optimistic: an action's result is
+ * The event page state, straight from the server. Not optimistic: a play's result is
  * decided and recorded by the server, so the UI changes only from responses (FR-023).
  */
 export function useEvent(slug: string) {
@@ -75,7 +75,7 @@ export function useEvent(slug: string) {
       guard(async () => {
         if (!pendingKey.current) pendingKey.current = crypto.randomUUID();
         try {
-          const result = await call<EventActResult>('POST', `${base}/act`, { idempotency_key: pendingKey.current, input: {} });
+          const result = await call<PointsPlayResult>('POST', `${base}/act`, { idempotency_key: pendingKey.current });
           pendingKey.current = null;
           // State is not updated here: the front end shows the points only after its
           // animation lands, by calling settle().

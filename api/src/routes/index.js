@@ -15,7 +15,6 @@ import socialsRouter from "./socials.js";
 import searchRouter from "./search.js";
 import gifsRouter from "./gifs.js";
 import eventsRouter from "./events.js";
-import { fetchAppDetails } from "../helpers/steam.js";
 
 const steamCache = new Map();
 const STEAM_CACHE_TTL = 60 * 60 * 1000; // 1 hour
@@ -49,7 +48,10 @@ export function mountRoutes(app) {
     }
 
     try {
-      const data = await fetchAppDetails(appId);
+      const url = `https://store.steampowered.com/api/appdetails?appids=${appId}&l=russian`;
+      const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error(`Steam API returned ${response.status}`);
+      const data = await response.json();
       steamCache.set(appId, { data, ts: Date.now() });
       res.json(data);
     } catch (err) {

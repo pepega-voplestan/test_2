@@ -1,137 +1,136 @@
 # Contract: Events API
 
-**Feature**: `014-events-platform` | **Spec**: [../spec.md](../spec.md) | **Data model**: [../data-model.md](../data-model.md)
+**Feature**: `014-events-platform` | **Spec**: [../spec.md](../spec.md) | **Data model**: [../data-model.md](../data-model.md) | **Mechanic interface**: [mechanic-interface.md](./mechanic-interface.md)
 
 ## Conventions
 
-- **Base path and auth**: every route is under `/api/v1` and uses session auth.
-- **Guests**: every route answers `401 { error: "Unauthorized" }` to a guest, from the existing `requireAuth` middleware unchanged (FR-010). The web client never shows this text; it shows the login prompt.
-- **Validation**: request bodies are validated with Zod (`helpers/validation.js`). A failure answers `400 { error, field? }`, with Russian text.
-- **Server time**: every success response carries `server_now` (ISO 8601). The client uses it only for visuals.
-- **Wrong phase**: the request is refused with `410 { error, phase }`, where `phase` is `active` or `claiming`. The phases that are never visible, `draft` and `hidden`, answer `404` instead.
-- **Unknown event**: an unknown slug, or an event in `draft` or `hidden`, answers `404 { error: "Событие не найдено" }`. The web client renders a «Не найдено» page with a link to the feed for it, at both `/events/:slug` and `/:slug`.
-- **Rate limiting**: `POST` and `PUT` routes go through `eventLimiter`, which answers `429` with a Russian message.
-- **Bare path**: `GET /api/v1/events` is the SSE stream and is not part of this contract.
-- **Addresses**: the slug is the only address. The web route `/:slug` calls `GET /events/:slug` directly; there is no separate path-resolving endpoint.
+- **Base path and auth**: every route is under `/api/v1` and uses session auth. A guest gets `401 { error: "Unauthorized" }` from the existing `requireAuth` (FR-010); the web shows the login prompt instead.
+- **Validation**: bodies are validated with Zod. A failure answers `400 { error, field? }` in Russian.
+- **Server time**: every success response carries `server_now` (ISO 8601), used by the client only for countdowns.
+- **Unknown or invisible event**: an unknown slug, or an event in `draft` or `hidden` (`delivering` is visible), answers `404 { error: "Событие не найдено" }`.
+- **Wrong phase**: a visible event in a phase the route does not allow answers `410 { error, phase }`.
+- **Rate limiting**: `POST` and `PUT` routes go through `eventLimiter` (`429`, Russian message).
+- **Bare path**: `GET /api/v1/events` is the SSE stream, not part of this contract. Event routes are mounted after it, under `/events/:slug…`.
 
-## Steam profile link (join and change)
+## Shell routes
 
-The same validation everywhere a link is accepted (join, user change, admin «Сменить профиль Steam»):
-1. The generic Steam profile validation used by the profile editor: `validateSocialUrl("steam", …)` and `normalizeSocialUrl` in `api/src/helpers/socials.js`.
-2. The path must match `^/profiles/(7656119\d{10})/?$`. The captured steamID64 becomes `steam_id`.
-3. A `/id/<name>` link answers `400 { error: "Нужна ссылка вида steamcommunity.com/profiles/7656119… — её видно в адресной строке, если в настройках Steam скрыт пользовательский адрес, или на steamid.io", field: "steam_url" }`.
-4. A `steam_id` already held by another participant of the event (unique violation, P2002) answers `409 { error: "Этот профиль Steam уже участвует" }`.
+### Steam profile link (join and change)
 
-## GET /events/:slug
+The same validation for the user's join and change and the admin's «Сменить профиль Steam»:
+1. The profile editor's Steam checks (`validateSocialUrl("steam", …)`, `normalizeSocialUrl`).
+2. The path must match `^/profiles/(7656119\d{10})/?$`; the capture is `steam_id`.
+3. A `/id/<name>` link: `400 { error: "Нужна ссылка вида steamcommunity.com/profiles/7656119… — её видно в адресной строке, если в настройках Steam скрыт пользовательский адрес, или на steamid.io", field: "steam_url" }`.
+4. A `steam_id` already in the event (P2002): `409 { error: "Этот профиль Steam уже участвует" }`.
 
-Returns the event page state for the caller.
+### GET /events/:slug
+
+The page state for the caller. Visible phases: `active`, `claiming`, `delivering` (read-only: every award has `can_choose: false`).
 
 ```jsonc
 {
   "event": {
-    "slug", "title", "description", "mechanic", "frontend",   // frontend: null | "winter-wheel"
-    "phase",                                                   // "active" | "claiming"
+    "slug", "title", "description", "mechanic", "frontend",
+    "phase",                                              // "active" | "claiming" | "delivering"
     "dates": { "starts_at", "ends_at", "claim_ends_at" },
-    "view": {                      // mechanic.publicView — points:
-      "outcomes": [ { "label", "points", "weight", "jackpot" } ],
-      "allowance": { "per_period", "period" },
-      "milestones": [ { "threshold", "prize_title", "cap_minor", "currency" } ],
-      "top_prizes": [ { "rank", "prize_title", "cap_minor", "currency" } ]
-    }
+    "view": <mechanic.publicView>
   },
-  "eligibility": { "eligible": true, "reasons": [] },   // reasons: Russian strings (FR-016)
-  "me": null | {                                        // null until the user joins
-    "steam_url",
-    "points", "place",
-    "next_milestone": null | { "threshold", "remaining" },
-    "actions_left", "next_action_at"                    // ISO, null while actions are left
-  },
-  "top": [ { "place", "username", "points" } ],         // length ≤ top_list_size; [] when it is 0
+  "eligibility": { "eligible": true, "reasons": [] },     // Russian reasons (FR-016)
+  "me": null | { "steam_url" },                           // null until the user joins
   "awards": [ {
-    "id", "status", "prize_title", "cap_minor", "currency",
-    "is_top_place", "choice", "reason", "delivered_at",
-    "can_choose": true                                   // phase is claiming and status is pending_choice | chosen | rejected
+    "id", "status",
+    "reward": { "title", "cap_minor", "min_points"?, "top_rank"? },
+    "currency": "EUR",
+    "choice", "reason", "delivered_at",
+    "can_choose": true                                    // see "Choosing" below
   } ],
-  "gifting_profile_url": null | "...",                   // FR-058
+  "game": <mechanic.pageState>,
+  "gifting_profile_url",
   "server_now"
 }
 ```
 
-- **Phases**: `active` and `claiming`.
-- **Top list**: excludes banned users and the system account.
+### POST /events/:slug/join
 
-## POST /events/:slug/join
+- **Phase**: `active`. **Body**: `{ steam_url }`.
+- Creates the participant and, in the same transaction, the mechanic's rows (`onJoin`).
+- **Refusals**: `409 «Вы уже участвуете»`; `403 { error, reasons }` (not eligible); the link checks above.
+- **Success**: `201 { me, game, server_now }`.
 
-Joins the event by submitting the Steam profile the gift goes to.
+### PUT /events/:slug/steam-profile
 
-- **Phase gate**: `active`.
-- **Body**: `{ steam_url: string }`, validated as above.
-- **Refusals**:
-  - `409 { error: "Вы уже участвуете" }`: already a participant
-  - `403 { error, reasons }`: not eligible
-  - `400` / `409`: the link checks above
-- **Success**: `201 { me, server_now }`.
+- **Phase**: `active`. **Body**: `{ steam_url }`.
+- **Refusals**: `404` when not joined; the link checks above.
+- **Success**: `200 { me, server_now }`.
 
-## PUT /events/:slug/steam-profile
+### PUT /events/:slug/awards/:id/choice
 
-Changes the caller's Steam profile link.
+**Choosing**: `can_choose` is true for `pending_choice`, `chosen` and `rejected` while `claiming`.
 
-- **Phase gate**: `active`. After `ends_at` only the admin can change it.
-- **Body**: `{ steam_url: string }`, validated as above.
-- **Refusals**: `404` when the caller has not joined; the link checks above.
-- **Success**: `200 { me, server_now }`. Updates `kind_data` and `steam_id`.
+- **Phase**: `claiming`.
+- **Body**: `{ app_url }`.
+- The link is parsed into `{ app_id, app_url }`; nothing is fetched and no price is checked (the admin checks by hand).
+- **Refusals**: `400 «Нужна ссылка на страницу игры в магазине Steam»`; `409 «Изменить выбор уже нельзя»`; `404` for someone else's award; `403 { error, reasons }` when not eligible.
+- **Success**: `200 { award, server_now }`; the award becomes `chosen`.
 
-## POST /events/:slug/act
+## Points mechanic routes
 
-Takes one action.
+Mounted by the points module under `/events/:slug/`.
 
-- **Phase gate**: the route middleware only requires a visible phase. The service decides `active` inside the transaction, in this order:
-  1. take the shared `evfix` lock and the participant lock
-  2. read `clock_timestamp()` and the period key
-  3. look up `idempotency_key`; on a hit, return the stored result with `replayed: true`, whatever the phase now is
-  4. check the phase is `active` at that clock reading, otherwise `410 { error, phase }`
-- **Body**: `{ idempotency_key: uuid, input: {} }`.
-- **Refusals**:
-  - `403 { error: "Сначала укажите профиль Steam" }`: the caller has not joined
-  - `403 { error, reasons }`: not eligible (banned, eligibility conditions)
-  - `429 { error: "Следующая попытка через …", next_action_at }`: the period's allowance is used up
-- **Success**: `200`.
+### POST /events/:slug/act
+
+One spin, inside the shell's `withPlayTx`:
+1. event-fix lock (shared), participant lock
+2. DB clock and period key
+3. idempotency lookup: a hit returns the stored spin with `replayed: true`, whatever the phase
+4. phase `active` (else `410`), participant (`403 «Сначала укажите профиль Steam»`), eligibility (`403 { error, reasons }`)
+5. allowance: `429 { error: "Следующая попытка через …", next_play_at }` when used up
+
+- **Body**: `{ idempotency_key: uuid }`.
+- **Success**:
 
 ```jsonc
 {
-  "result": { "outcome_index", "label", "points", "jackpot" },
-  "replayed": false,            // true when idempotency_key matched an earlier action
-  "me": { ...same shape as GET me... },
+  "result": { "outcome_index", "label", "points", "jackpot" },   // label and jackpot from the frozen rules
+  "replayed": false,
+  "game": <pageState>,
   "server_now"
 }
 ```
 
-## PUT /events/:slug/awards/:id/choice
-
-Sets or changes an award's game.
-
-- **Allowed when**: the phase is `claiming` and the award is `pending_choice`, `chosen` or `rejected`.
-- **Wrong state**: otherwise `410` (wrong phase) or `409 { error: "Изменить выбор уже нельзя" }`.
-- **Body**: the prize-kind choice input. For `steam_gift`: `{ app_url: string }`.
-- **Refusals**:
-  - `400 { error: "Нужна ссылка на страницу игры в магазине Steam" }`: not a valid store URL
-  - `422 { error: "Игра стоит X €, лимит — Y €" }`: the price is over the award's prize cap
-- **Lookup failure**: the choice is saved with `price_unchecked: true`.
-- **Ownership**: an award that belongs to someone else answers `404`.
-- **Eligibility**: re-checked as on `act`; an ineligible owner gets `403 { error, reasons }`.
-- **Success**: `200 { award, server_now }`. The award becomes `chosen`.
-
-## Notification DTO addition (`GET /notifications`)
-
-The types `event_award_pending | event_award_rejected | event_award_delivered | event_award_forfeited` store `payload: { event_award_id }`. The DTO builder batch-loads those awards and adds:
+### Points `view` and `game`
 
 ```jsonc
-{ "event": { "title", "path": "/<slug>", "prize_title", "reason": null | "...", "can_claim": true, "game_name": null | "..." } }
+"view": {
+  "outcomes": [ { "label", "points", "weight", "jackpot" } ],
+  "allowance": { "per_period", "period" },
+  "milestones": [ { "min_points", "title", "cap_minor" } ],
+  "top_rewards": [ { "top_rank", "title", "cap_minor" } ],
+  "currency": "EUR"
+},
+"game": {
+  "me": null | {
+    "points", "place",
+    "next_milestone": null | { "min_points", "remaining" },
+    "plays_left", "next_play_at"               // next_play_at null while plays are left
+  },
+  "top": [ { "place", "username", "points" } ] // length ≤ top_list_size; [] when 0
+}
 ```
 
-- `reason`: the rejection reason, or the «Аннулировать» reason, as stored in the notification's `payload` when it was sent (a later re-pick clears the award's own reason).
-- `can_claim`: the award can still take a choice now (claiming phase, non-final status).
-- `game_name`: the game already on the award, or null.
-- A notification whose award cannot be loaded has no `event` part and still renders.
+`place`, `top` and award fixing use the same ranking order (data model).
+
+## Notification DTO addition (`GET /notifications` and SSE)
+
+For `event_award_*` types, the DTO builder batch-loads the awards named in `payload.event_award_id` and adds:
+
+```jsonc
+{ "event": { "title", "path": "/<slug>" | null, "reward_title", "reason": null | "...", "can_choose" } }
+```
+
+- `path`: null once the event is hidden (still set while `delivering`); the dropdown then renders the item without a link.
+- `reward_title`: `award.reward.title`.
+- `reason`: from the notification's own `payload` when present, else the award's.
+- `can_choose`: the award's `can_choose` now.
+- An award that cannot be loaded: no `event` part; the notification still renders.
 
 `actor` is the system account «Администрация».

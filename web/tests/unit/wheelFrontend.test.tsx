@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
-import WheelFrontend from '../../events/wheel/WheelFrontend';
-import { computeSlices, sliceAtPointer } from '../../events/wheel/slices';
+import WheelFrontend from '../../events/mechanics/points/wheel/WheelFrontend';
+import { computeSlices, sliceAtPointer } from '../../events/mechanics/points/wheel/slices';
 import type { UseEvent } from '../../events/useEvent';
 import type { EventPageState } from '../../types';
 
@@ -11,22 +11,25 @@ const outcomes = [
 ];
 
 const STEAM = 'https://steamcommunity.com/profiles/76561198000000001';
-const ME = { steam_url: STEAM, points: 0, place: null, next_milestone: null, actions_left: 1, next_action_at: null };
+const GAME_ME = { points: 0, place: null, next_milestone: null, plays_left: 1, next_play_at: null };
 
-function makeEvent(over: { me?: typeof ME | null; phase?: 'active' | 'claiming' } = {}): UseEvent {
+function makeEvent(over: { joined?: boolean; phase?: 'active' | 'claiming' } = {}): UseEvent {
+  const joined = over.joined ?? true;
   const state = {
     server_now: new Date().toISOString(),
     event: {
       slug: 'winter-sale-2026', frontend: 'winter-wheel', mechanic: 'points', title: 'Колесо', description: '', phase: over.phase ?? 'active',
       dates: { starts_at: null, ends_at: null, claim_ends_at: null },
-      view: { outcomes, allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_prizes: [] },
+      view: { outcomes, allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_rewards: [], currency: 'EUR' },
     },
     eligibility: { eligible: true, reasons: [] },
-    me: over.me === undefined ? ME : over.me, top: [], awards: [], gifting_profile_url: null,
+    me: joined ? { steam_url: STEAM } : null,
+    game: { me: joined ? GAME_ME : null, top: [] },
+    awards: [], gifting_profile_url: null,
   } as unknown as EventPageState;
   return {
     state, loading: false, notFound: false, loadError: null, clockOffset: 0,
-    act: vi.fn().mockResolvedValue({ result: { outcome_index: 1, label: '+20', points: 20, jackpot: false }, replayed: false, me: null, server_now: '' }),
+    act: vi.fn().mockResolvedValue({ result: { outcome_index: 1, label: '+20', points: 20, jackpot: false }, replayed: false, game: { me: null, top: [] }, server_now: '' }),
     settle: vi.fn().mockResolvedValue(undefined),
     join: vi.fn().mockResolvedValue(undefined),
     changeSteamProfile: vi.fn().mockResolvedValue(undefined),
@@ -57,7 +60,7 @@ describe('WheelFrontend', () => {
   });
 
   it('before joining: no spin button, the Steam link form joins', async () => {
-    const event = makeEvent({ me: null });
+    const event = makeEvent({ joined: false });
     render(<WheelFrontend event={event} />);
     expect(screen.queryByRole('button', { name: 'Крутить колесо' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Ссылка на ваш профиль Steam, куда дарить подарок'), { target: { value: STEAM } });
@@ -66,7 +69,7 @@ describe('WheelFrontend', () => {
   });
 
   it('a refused link shows the server message inline', async () => {
-    const event = makeEvent({ me: null });
+    const event = makeEvent({ joined: false });
     const { EventRequestError } = await import('../../events/useEvent');
     (event.join as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new EventRequestError(409, 'Этот профиль Steam уже участвует'));
     render(<WheelFrontend event={event} />);

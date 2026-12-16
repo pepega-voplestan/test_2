@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { randomUUID } from "crypto";
 import { authenticatedAgent, cleanDb, disconnectDb, getTestPrisma } from "../helpers.js";
-import { createUser, createEvent, createPrize, createAward, createNotification } from "../fixtures/index.js";
+import { createUser, createEvent, createParticipant, createAward, createNotification } from "../fixtures/index.js";
 import { SYSTEM_USER_ID } from "../../src/helpers/system-user.js";
 
 const HOUR = 3_600_000;
@@ -13,14 +13,15 @@ describe("Events: award notifications in GET /notifications", () => {
     await disconnectDb();
   });
 
-  async function setup() {
+  async function setup(dates) {
     const t = Date.now();
-    const event = await createEvent({ slug: "winter-sale", starts_at: new Date(t - 3 * HOUR), ends_at: new Date(t - HOUR), claim_ends_at: new Date(t + HOUR) });
-    const prize = await createPrize(event.id, { title: "Игра до 5 €" });
+    const event = await createEvent({ slug: "winter-sale", starts_at: new Date(t - 3 * HOUR), ends_at: new Date(t - HOUR), claim_ends_at: new Date(t + HOUR), awards_fixed_at: new Date(t - HOUR), ...dates });
     const user = await createUser();
-    const award = await createAward({ eventId: event.id, userId: user.id, prizeId: prize.id, reason: null });
-    return { event, prize, user, award, agent: await authenticatedAgent(user) };
+    await createParticipant(event.id, user.id);
+    const award = await createAward({ eventId: event.id, userId: user.id, reason: null });
+    return { event, user, award, agent: await authenticatedAgent(user) };
   }
+  const afterClaimEnd = (t = Date.now()) => ({ starts_at: new Date(t - 5 * HOUR), ends_at: new Date(t - 3 * HOUR), claim_ends_at: new Date(t - HOUR), awards_fixed_at: new Date(t - 3 * HOUR) });
 
   it("an award notification carries the event part, from the system account", async () => {
     const { user, award, agent } = await setup();
@@ -29,7 +30,7 @@ describe("Events: award notifications in GET /notifications", () => {
     expect(res.status).toBe(200);
     const [n] = res.body.notifications;
     expect(n.actor.name).toBe("Администрация");
-    expect(n.event).toEqual({ title: "Тестовое событие", path: "/winter-sale", prize_title: "Игра до 5 €", reason: null, can_claim: true, game_name: null });
+    expect(n.event).toEqual({ title: "Тестовое событие", path: "/winter-sale", reward_title: "Игра до 5 €", reason: null, can_choose: true });
   });
 
   it("a missing award or a malformed payload leaves the event part out, never an error", async () => {
@@ -50,11 +51,22 @@ describe("Events: award notifications in GET /notifications", () => {
     expect(n.event.reason).toBe("Игра недоступна в регионе");
   });
 
-  it("can_claim is false once the award is delivered", async () => {
+  it("can_choose is false once the award is delivered", async () => {
     const { user, award, agent } = await setup();
     await getTestPrisma().eventAward.update({ where: { id: award.id }, data: { status: "delivered" } });
     await createNotification({ userId: user.id, actorId: SYSTEM_USER_ID, type: "event_award_delivered", payload: { event_award_id: award.id } });
     const [n] = (await agent.get("/api/v1/notifications")).body.notifications;
-    expect(n.event.can_claim).toBe(false);
+    expect(n.event.can_choose).toBe(false);
+  });
+
+  it("the link stays while the event is read-only after «Выбрать игру до», and goes once it is hidden", async () => {
+    const { user, award, agent } = await setup(afterClaimEnd());
+    await createNotification({ userId: user.id, actorId: SYSTEM_USER_ID, type: "event_award_pending", payload: { event_award_id: award.id } });
+    let [n] = (await agent.get("/api/v1/notifications")).body.notifications;
+    expect(n.event).toMatchObject({ path: "/winter-sale", can_choose: false });
+
+    await getTestPrisma().eventAward.update({ where: { id: award.id }, data: { status: "forfeited", reason: "Не выбрал игру" } });
+    [n] = (await agent.get("/api/v1/notifications")).body.notifications;
+    expect(n.event).toMatchObject({ path: null, can_choose: false, reward_title: "Игра до 5 €" });
   });
 });

@@ -1,14 +1,14 @@
 import React from 'react';
-import type { EventPageState } from '../../types';
-import { pluralize, POINT_FORMS } from '../../utils/plural';
-import { formatMoney, PHASE_LABEL } from '../sections';
+import type { PointsPageState } from '../../../../types';
+import { pluralize, POINT_FORMS } from '../../../../utils/plural';
+import { formatMoney, PHASE_LABEL } from '../../../sections';
 
 /** Text over the winter video gets its own dark plate so it stays readable. */
 export const OVER_BACKDROP = 'inline-block rounded-lg bg-black/55 backdrop-blur-sm px-3 py-1 text-sky-50';
 
 const card = 'bg-th-card rounded-2xl p-4 border border-th-border-2 mb-4';
 
-export const WinterHeader: React.FC<{ state: EventPageState }> = ({ state }) => (
+export const WinterHeader: React.FC<{ state: PointsPageState }> = ({ state }) => (
   <header className="text-center mb-4">
     <div className={`text-xs uppercase tracking-wide mb-2 ${OVER_BACKDROP}`}>{PHASE_LABEL[state.event.phase]}</div>
     <h1 className="text-3xl font-bold bg-gradient-to-r from-sky-300 via-cyan-100 to-indigo-300 bg-clip-text text-transparent drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
@@ -22,11 +22,11 @@ export const WinterHeader: React.FC<{ state: EventPageState }> = ({ state }) => 
  * Points on a bar that ends at the top milestone. The gradient spans the whole bar (icy blue →
  * Christmas neon red), so the colour at the fill's edge shows how close the top prize is.
  */
-export const WinterProgress: React.FC<{ state: EventPageState }> = ({ state }) => {
-  const me = state.me;
+export const WinterProgress: React.FC<{ state: PointsPageState }> = ({ state }) => {
+  const me = state.game.me;
   const milestones = state.event.view.milestones;
   const points = me?.points ?? 0;
-  const top = milestones.length ? milestones[milestones.length - 1].threshold : 1;
+  const top = milestones.length ? milestones[milestones.length - 1].min_points : 1;
   const fill = Math.min(Math.max(points / top, 0), 1);
   const showNext = state.event.phase === 'active';
 
@@ -61,11 +61,11 @@ export const WinterProgress: React.FC<{ state: EventPageState }> = ({ state }) =
             />
             {milestones.map((m) => (
               <div
-                key={m.threshold}
+                key={m.min_points}
                 className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full border-2 ${
-                  points >= m.threshold ? 'bg-sky-400 border-sky-100' : 'bg-th-card border-th-border-2'
+                  points >= m.min_points ? 'bg-sky-400 border-sky-100' : 'bg-th-card border-th-border-2'
                 }`}
-                style={{ left: `${(m.threshold / top) * 100}%` }}
+                style={{ left: `${(m.min_points / top) * 100}%` }}
                 aria-hidden="true"
               />
             ))}
@@ -73,14 +73,14 @@ export const WinterProgress: React.FC<{ state: EventPageState }> = ({ state }) =
           <div className="relative h-5 sm:h-10 mt-2">
             {milestones.map((m) => (
               <div
-                key={m.threshold}
+                key={m.min_points}
                 className="absolute -translate-x-1/2 text-center text-xs text-th-text-3 whitespace-nowrap"
-                style={{ left: `${Math.min(Math.max((m.threshold / top) * 100, 8), 92)}%` }}
-                title={m.prize_title}
+                style={{ left: `${Math.min(Math.max((m.min_points / top) * 100, 8), 92)}%` }}
+                title={m.title}
               >
-                <div className="font-semibold text-th-text">до {formatMoney(m.cap_minor, m.currency)}</div>
+                <div className="font-semibold text-th-text">до {formatMoney(m.cap_minor, state.event.view.currency)}</div>
                 {/* Markers sit too close for the point counts on phones; the caps still fit. */}
-                <div className="hidden sm:block">{pluralize(m.threshold, POINT_FORMS)}</div>
+                <div className="hidden sm:block">{pluralize(m.min_points, POINT_FORMS)}</div>
               </div>
             ))}
           </div>
@@ -97,22 +97,22 @@ const Crown: React.FC = () => (
   </svg>
 );
 
-export const WinterTopList: React.FC<{ state: EventPageState }> = ({ state }) => {
-  const myPlace = state.me?.place ?? null;
-  const grand = state.event.view.top_prizes.find((t) => t.rank === 1);
+export const WinterTopList: React.FC<{ state: PointsPageState }> = ({ state }) => {
+  const myPlace = state.game.me?.place ?? null;
+  const grand = state.event.view.top_rewards.find((t) => t.top_rank === 1);
   return (
     <section className={card}>
       <h2 className="text-th-text font-semibold">Лучшие участники</h2>
       {grand && (
         <p className="text-xs text-th-text-3 mb-3">
-          Главный приз за 1-е место в конце события — {grand.prize_title}
+          Главный приз за 1-е место в конце события — {grand.title}
         </p>
       )}
-      {state.top.length === 0 ? (
+      {state.game.top.length === 0 ? (
         <p className="text-sm text-th-text-3">Пока никто не крутил колесо</p>
       ) : (
         <ol className="space-y-1.5">
-          {state.top.map((row) =>
+          {state.game.top.map((row) =>
             row.place === 1 ? (
               <li
                 key={row.place}

@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import crypto from "crypto";
 import { cleanDb, disconnectDb, authenticatedAgent, request, getTestPrisma } from "../helpers.js";
-import { createUser, createEvent, createParticipant, nextSteamId, steamProfileUrl } from "../fixtures/index.js";
+import { createUser, createEvent, createParticipant, setPoints, nextSteamId, steamProfileUrl } from "../fixtures/index.js";
+import { SYSTEM_USER_ID } from "../../src/helpers/system-user.js";
 import { clearEventCache } from "../../src/events/event-service.js";
 
 const key = () => crypto.randomUUID();
@@ -30,21 +31,24 @@ describe("Events: play (US1)", () => {
   });
 
   it("join records the Steam profile; act then plays", async () => {
-    const event = await createEvent({ prizes: [{}] });
+    const event = await createEvent();
     const { user, agent } = await player();
     const steamId = nextSteamId();
     const join = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: `steamcommunity.com/profiles/${steamId}/` });
     expect(join.status).toBe(201);
-    expect(join.body.me).toMatchObject({ points: 0, steam_url: steamProfileUrl(steamId) });
+    expect(join.body.me).toEqual({ steam_url: steamProfileUrl(steamId) });
+    expect(join.body.game.me).toMatchObject({ points: 0, plays_left: 1, next_play_at: null });
     const p = await prisma().eventParticipant.findUnique({ where: { event_id_user_id: { event_id: event.id, user_id: user.id } } });
     expect(p.steam_id).toBe(steamId);
-    expect(p.kind_data.steam.url).toBe(steamProfileUrl(steamId));
+    // onJoin created the mechanic's score row in the same transaction.
+    expect(await prisma().eventPointsScore.findUnique({ where: { event_id_user_id: { event_id: event.id, user_id: user.id } } })).toMatchObject({ points: 0 });
 
-    const res = await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key(), input: {} });
+    const res = await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() });
     expect(res.status).toBe(200);
     expect([10, 20]).toContain(res.body.result.points);
+    expect(res.body.result).toMatchObject({ jackpot: false, label: `+${res.body.result.points}` });
     expect(res.body.replayed).toBe(false);
-    expect(res.body.me.points).toBe(res.body.result.points);
+    expect(res.body.game.me.points).toBe(res.body.result.points);
     expect(res.body.server_now).toBeTruthy();
   });
 
@@ -132,14 +136,14 @@ describe("Events: play (US1)", () => {
     expect(res.status).toBe(404);
   });
 
-  it("a second action the same day gets 429 with next_action_at", async () => {
+  it("a second play the same day gets 429 with next_play_at", async () => {
     const event = await createEvent();
     const { agent } = await joined(event);
     await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() }).expect(200);
     const res = await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() });
     expect(res.status).toBe(429);
     expect(res.body.error).toMatch(/^Следующая попытка через /);
-    expect(new Date(res.body.next_action_at).getTime()).toBeGreaterThan(Date.now());
+    expect(new Date(res.body.next_play_at).getTime()).toBeGreaterThan(Date.now());
   });
 
   it("the same idempotency_key replays the stored result and adds one row", async () => {
@@ -151,21 +155,23 @@ describe("Events: play (US1)", () => {
     expect(second.status).toBe(200);
     expect(second.body.replayed).toBe(true);
     expect(second.body.result).toEqual(first.body.result);
-    expect(await prisma().eventAction.count({ where: { user_id: user.id } })).toBe(1);
+    expect(await prisma().eventPointsSpin.count({ where: { user_id: user.id } })).toBe(1);
+    const score = await prisma().eventPointsScore.findFirst({ where: { user_id: user.id } });
+    expect(score.points).toBe(first.body.result.points);
   });
 
   it("a 0-point outcome uses up the allowance and leaves points unchanged", async () => {
     const event = await createEvent({
-      game_config: { allowance: { per_period: 1, period: "calendar_day" }, source: { type: "weighted_draw", outcomes: [{ label: "Мимо", points: 0, weight: 1, jackpot: false }, { label: "Тоже мимо", points: 0, weight: 1, jackpot: false }] } },
+      game_config: { source: { type: "weighted_draw", outcomes: [{ label: "Мимо", points: 0, weight: 1, jackpot: false }, { label: "Тоже мимо", points: 0, weight: 1, jackpot: false }] } },
     });
     const { user, agent } = await joined(event);
     const res = await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() });
     expect(res.body.result.points).toBe(0);
-    expect(res.body.me.points).toBe(0);
-    expect(res.body.me.actions_left).toBe(0);
-    expect(await prisma().eventAction.count({ where: { user_id: user.id } })).toBe(1);
-    const p = await prisma().eventParticipant.findFirst({ where: { user_id: user.id } });
-    expect(p.reached_points_at).toBeNull();
+    expect(res.body.game.me.points).toBe(0);
+    expect(res.body.game.me.plays_left).toBe(0);
+    expect(await prisma().eventPointsSpin.count({ where: { user_id: user.id } })).toBe(1);
+    const score = await prisma().eventPointsScore.findFirst({ where: { user_id: user.id } });
+    expect(score.reached_points_at).toBeNull();
   });
 
   it("an action after ends_at gets 410 with the phase", async () => {
@@ -177,8 +183,8 @@ describe("Events: play (US1)", () => {
     expect(res.body.phase).toBe("claiming");
   });
 
-  it("GET /events/:slug returns the page state with me, place and top", async () => {
-    const event = await createEvent({ prizes: [{ award_rule: { type: "milestone", threshold: 300 } }, { title: "Топ", price_cap_minor: 10000, award_rule: { type: "top", rank: 1 } }] });
+  it("GET /events/:slug returns the page state with me, the game block and the top", async () => {
+    const event = await createEvent({ rewards: [{ min_points: 300, title: "Игра до 5 €", cap_minor: 500 }, { top_rank: 1, title: "Топ", cap_minor: 10000 }] });
     const other = await createUser();
     await createParticipant(event.id, other.id, { points: 500 });
     const { agent } = await joined(event);
@@ -187,14 +193,17 @@ describe("Events: play (US1)", () => {
     const res = await agent.get(`/api/v1/events/${event.slug}`);
     expect(res.status).toBe(200);
     expect(res.body.event).toMatchObject({ slug: event.slug, phase: "active", mechanic: "points", frontend: null });
-    expect(res.body.event.view.milestones).toEqual([{ threshold: 300, prize_title: "Игра до 5 €", cap_minor: 500, currency: "EUR" }]);
-    expect(res.body.event.view.top_prizes[0].rank).toBe(1);
+    expect(res.body.event.view.milestones).toEqual([{ min_points: 300, title: "Игра до 5 €", cap_minor: 500 }]);
+    expect(res.body.event.view.top_rewards).toEqual([{ top_rank: 1, title: "Топ", cap_minor: 10000 }]);
+    expect(res.body.event.view.currency).toBe("EUR");
     expect(res.body.eligibility).toEqual({ eligible: true, reasons: [] });
-    expect(res.body.me).toMatchObject({ place: 2, actions_left: 0 });
     expect(res.body.me.steam_url).toMatch(/^https:\/\/steamcommunity\.com\/profiles\/7656119\d{10}$/);
-    expect(res.body.me.next_milestone.threshold).toBe(300);
-    expect(res.body.top.map((r) => r.place)).toEqual([1, 2]);
-    expect(res.body.top[0]).toEqual({ place: 1, username: other.username, points: 500 });
+    expect(res.body.game.me).toMatchObject({ place: 2, plays_left: 0 });
+    expect(new Date(res.body.game.me.next_play_at).getTime()).toBeGreaterThan(Date.now());
+    expect(res.body.game.me.next_milestone.min_points).toBe(300);
+    expect(res.body.game.top.map((r) => r.place)).toEqual([1, 2]);
+    expect(res.body.game.top[0]).toEqual({ place: 1, username: other.username, points: 500 });
+    expect(res.body.top).toBeUndefined();
     expect(res.body.awards).toEqual([]);
     expect(res.body.gifting_profile_url).toBe("https://steamcommunity.com/id/vopley");
   });
@@ -205,6 +214,26 @@ describe("Events: play (US1)", () => {
     const res = await agent.get(`/api/v1/events/${event.slug}`);
     expect(res.status).toBe(200);
     expect(res.body.me).toBeNull();
+    expect(res.body.game.me).toBeNull();
+  });
+
+  it("a top list size of 0 shows no list", async () => {
+    const event = await createEvent({ top_list_size: 0 });
+    await createParticipant(event.id, (await createUser()).id, { points: 50 });
+    const { agent } = await player();
+    expect((await agent.get(`/api/v1/events/${event.slug}`)).body.game.top).toEqual([]);
+  });
+
+  it("the ranking leaves out banned users and the system account; a banned viewer has no place", async () => {
+    const event = await createEvent();
+    const banned = await createUser({ is_banned: 1 });
+    await createParticipant(event.id, banned.id, { points: 900 });
+    await createParticipant(event.id, SYSTEM_USER_ID, { points: 800 });
+    const { user, agent } = await joined(event);
+    await setPoints(event.id, user.id, 10);
+    const res = await agent.get(`/api/v1/events/${event.slug}`);
+    expect(res.body.game.top.map((r) => r.username)).toEqual([user.username]);
+    expect(res.body.game.me.place).toBe(1);
   });
 
   it("guests get 401 everywhere", async () => {
@@ -221,7 +250,7 @@ describe("Events: play (US1)", () => {
     const events = [
       await createEvent({ starts_at: null, ends_at: null, claim_ends_at: null }),
       await createEvent({ starts_at: new Date(t + 3600_000), ends_at: new Date(t + 7200_000), claim_ends_at: new Date(t + 9000_000) }),
-      await createEvent({ starts_at: new Date(t - 9000), ends_at: new Date(t - 5000), claim_ends_at: new Date(t - 1000) }),
+      await createEvent({ starts_at: new Date(t - 9000), ends_at: new Date(t - 5000), claim_ends_at: new Date(t - 1000), awards_fixed_at: new Date(t - 4000) }),
     ];
     for (const e of events) {
       const res = await agent.get(`/api/v1/events/${e.slug}`);
@@ -246,7 +275,7 @@ describe("Events: play (US1)", () => {
     await createParticipant(b.id, other.id, { points: 999 });
     clearEventCache();
     const pageA = await agent.get(`/api/v1/events/${a.slug}`);
-    expect(pageA.body.top.map((r) => r.username)).toEqual([user.username]);
+    expect(pageA.body.game.top.map((r) => r.username)).toEqual([user.username]);
   });
 
   it("an idempotency_key that is not a uuid is refused", async () => {

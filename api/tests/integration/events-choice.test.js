@@ -1,9 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
-
-vi.mock("../../src/helpers/steam.js", async (orig) => ({ ...(await orig()), lookupPrice: vi.fn() }));
-
 import { cleanDb, disconnectDb, authenticatedAgent, getTestPrisma } from "../helpers.js";
-import { createUser, createEvent, createPrize, createParticipant, createAward, stubSteamPrice } from "../fixtures/index.js";
+import { createUser, createEvent, createParticipant, createAward } from "../fixtures/index.js";
 import { clearEventCache } from "../../src/events/event-service.js";
 
 const HOUR = 3_600_000;
@@ -15,7 +12,7 @@ async function player(overrides = {}) {
   return { user, agent: await authenticatedAgent(user) };
 }
 
-/** An event whose active phase is over and «Получить приз до» is ahead. */
+/** An event whose active phase is over and «Выбрать игру до» is ahead. */
 function claimingDates(t = Date.now()) {
   return { starts_at: new Date(t - 3 * HOUR), ends_at: new Date(t - HOUR), claim_ends_at: new Date(t + HOUR), awards_fixed_at: new Date(t - HOUR) };
 }
@@ -24,7 +21,6 @@ describe("Events: choices (US2)", () => {
   beforeEach(async () => {
     await cleanDb();
     clearEventCache();
-    await stubSteamPrice({ 10: { priceMinor: 400 }, 20: { priceMinor: 1200 }, 30: "fail" });
   });
   afterAll(async () => {
     await cleanDb();
@@ -34,28 +30,32 @@ describe("Events: choices (US2)", () => {
   describe("award choice", () => {
     async function setup(dates, status = "pending_choice") {
       const event = await createEvent(dates);
-      const prize = await createPrize(event.id, { price_cap_minor: 500 });
       const p = await player();
       await createParticipant(event.id, p.user.id, { points: 300 });
-      const award = await createAward({ eventId: event.id, userId: p.user.id, prizeId: prize.id, status });
+      const award = await createAward({ eventId: event.id, userId: p.user.id, status, ...(status === "rejected" ? { reason: "Дороже лимита" } : {}) });
       return { event, award, ...p };
     }
 
-    it("works in claiming and moves the award to chosen", async () => {
+    it("works in claiming, stores only the parsed link and fetches nothing", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
       const { event, award, agent } = await setup(claimingDates());
-      const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(10) });
+      const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: "https://store.steampowered.com/app/10/Counter_Strike/?l=russian" });
       expect(res.status).toBe(200);
+      expect(res.body.award).toMatchObject({ status: "chosen", choice: { app_id: 10, app_url: url(10) }, currency: "EUR", can_choose: true });
       const row = await prisma().eventAward.findUnique({ where: { id: award.id } });
       expect(row.status).toBe("chosen");
-      expect(row.choice.app_id).toBe(10);
+      expect(row.choice).toEqual({ app_id: 10, app_url: url(10) });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      fetchSpy.mockRestore();
     });
 
-    it("a price over the cap gets 422; a lookup failure saves with price_unchecked", async () => {
+    it("a link that is not a store game page is 400", async () => {
       const { event, award, agent } = await setup(claimingDates());
-      expect((await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(20) })).status).toBe(422);
-      const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(30) });
-      expect(res.status).toBe(200);
-      expect(res.body.award.choice).toMatchObject({ app_id: 30, price_unchecked: true });
+      for (const app_url of ["https://example.com/app/10/", "https://store.steampowered.com/search/?term=x"]) {
+        const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe("Нужна ссылка на страницу игры в магазине Steam");
+      }
     });
 
     it("a chosen award can change its game; a rejected one can re-pick", async () => {
@@ -63,7 +63,9 @@ describe("Events: choices (US2)", () => {
         const { event, award, agent } = await setup(claimingDates(), status);
         const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(10) });
         expect(res.status).toBe(200);
-        expect((await prisma().eventAward.findUnique({ where: { id: award.id } })).status).toBe("chosen");
+        const row = await prisma().eventAward.findUnique({ where: { id: award.id } });
+        expect(row.status).toBe("chosen");
+        expect(row.reason).toBeNull();
       }
     });
 
@@ -82,11 +84,15 @@ describe("Events: choices (US2)", () => {
       expect(res.body.phase).toBe("active");
     });
 
-    it("after «Получить приз до» the event is hidden: 404", async () => {
+    it("after «Выбрать игру до» the page is read-only («Выбор игры закрыт», 410) while an award is open", async () => {
       const t = Date.now();
-      const { event, award, agent } = await setup({ starts_at: new Date(t - 5 * HOUR), ends_at: new Date(t - 3 * HOUR), claim_ends_at: new Date(t - HOUR) });
+      const { event, award, agent } = await setup({ starts_at: new Date(t - 5 * HOUR), ends_at: new Date(t - 3 * HOUR), claim_ends_at: new Date(t - HOUR), awards_fixed_at: new Date(t - 3 * HOUR) });
       const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(10) });
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(410);
+      expect(res.body).toMatchObject({ error: "Выбор игры закрыт", phase: "delivering" });
+      const page = await agent.get(`/api/v1/events/${event.slug}`);
+      expect(page.body.event.phase).toBe("delivering");
+      expect(page.body.awards[0].can_choose).toBe(false);
     });
 
     it("someone else's award gets 404", async () => {
@@ -118,8 +124,10 @@ describe("Events: choices (US2)", () => {
       const res = await agent.get(`/api/v1/events/${event.slug}`);
       expect(res.status).toBe(200);
       expect(res.body.awards).toHaveLength(1);
-      expect(res.body.awards[0]).toMatchObject({ id: award.id, status: "pending_choice", can_choose: true });
-      expect(res.body.awards[0]).not.toHaveProperty("void");
+      expect(res.body.awards[0]).toEqual({
+        id: award.id, status: "pending_choice", reward: { min_points: 300, title: "Игра до 5 €", cap_minor: 500 }, currency: "EUR",
+        choice: null, reason: null, delivered_at: null, can_choose: true,
+      });
     });
   });
 });

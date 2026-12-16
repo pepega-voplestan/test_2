@@ -1,6 +1,6 @@
 # Research: Events platform («События») with a points system
 
-> **Revised 2026-12-15.** The review of PR #182 and the scope cut changed much of this file's design. [review-changes.md](./review-changes.md), [spec.md](./spec.md), [data-model.md](./data-model.md) and [contracts/](./contracts/) are authoritative; where this file differs, it is out of date.
+> **History.** This is the original technical input. The end state is described by [spec.md](./spec.md), [plan.md](./plan.md), [data-model.md](./data-model.md) and [contracts/](./contracts/) (consolidated 2026-12-16); where this file differs, they win. Still-valid mechanisms are listed in plan.md.
 
 **Feature**: `014-events-platform` | **Spec**: [spec.md](./spec.md) | **Binding technical input**: [technical-constraints.md](./technical-constraints.md)
 

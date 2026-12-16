@@ -1,4 +1,4 @@
-import { computeSlices, landingRotation, sliceAtPointer } from '../../events/wheel/slices';
+import { computeSlices, landingRotation, sliceAtPointer } from '../../events/mechanics/points/wheel/slices';
 
 describe('wheel slices', () => {
   it('slice sizes are proportional to the weights', () => {

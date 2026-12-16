@@ -1,8 +1,8 @@
 const STORE_HOST = "store.steampowered.com";
 
 /**
- * Parse a Steam store game link into its app id. Exact host only, never fetched:
- * the server only ever calls appdetails by id (FR-036, R6).
+ * Parse a Steam store game link into its app id. Exact host only, never fetched (FR-036, R6):
+ * the admin opens the canonical link and checks the price by hand.
  * @returns {{ appId: number, canonicalUrl: string } | null}
  */
 export function parseSteamStoreUrl(input) {

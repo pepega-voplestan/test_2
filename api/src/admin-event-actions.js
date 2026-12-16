@@ -5,28 +5,24 @@
  */
 import { prisma } from "./db.js";
 import { getMechanic } from "./events/mechanics/index.js";
-import { getPrizeKind, prizeKinds } from "./events/prize-kinds/index.js";
-import { getPhase, validateAfterStart, validateEventDates, validateReadiness } from "./events/gate.js";
-import { clearEventCache, clearTopCache, getPlace } from "./events/event-service.js";
+import { freezeConfig, getPhase, validateAfterStart, validateEventDates, validateReadiness } from "./events/gate.js";
+import { clearEventCache } from "./events/event-service.js";
 import { EventError } from "./events/errors.js";
 import { dbClock } from "./events/locks.js";
 import { deliver, reject, forfeit, changeSteamProfile } from "./events/award-service.js";
+import { rewardLabel } from "./events/rewards.js";
+import { steamProfileUrl } from "./events/participation-service.js";
+import { frontendMismatch } from "./events/frontends.js";
 import {
-  eventSlugSchema, eventFrontendSchema, eventEligibilitySchema, eventParticipationSchema,
-  prizeFormSchema, adminReasonSchema, steamProfileBodySchema, ruErrorMap,
+  eventSlugSchema, eventFrontendSchema, eventEligibilitySchema, eventGiftingSchema,
+  adminReasonSchema, steamProfileBodySchema, ruErrorMap,
 } from "./helpers/validation.js";
 
 const RU = { errorMap: ruErrorMap };
 
-// Admins usually name the prize by its cap («… до 5 €»); repeat the cap only when the title does not.
-const prizeLabel = (prize, kind) => {
-  const cap = kind.formatMoney(prize.price_cap_minor, prize.currency);
-  return prize.title.includes(cap) ? prize.title : `${prize.title} (до ${cap})`;
-};
-
 const TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
 
-/** Field errors for a form: `{ "prizes.1.title": "…" }`. */
+/** Field errors for a form: `{ "game_config.rewards.1.title": "…" }`. */
 export class AdminFormError extends EventError {
   constructor(fieldErrors) {
     super(400, "Исправьте ошибки в форме", { fieldErrors });
@@ -56,12 +52,9 @@ const addAll = (errors, list) => {
 
 const PLATFORM_FORMS = [
   {
-    section: "Участие",
-    group: "participation",
-    fields: [
-      { key: "top_list_size", label: "Размер списка лучших (0 — не показывать)", type: "number", min: 0, max: 50 },
-      { key: "gifting_profile_url", label: "Профиль Steam, с которого дарятся игры", type: "text", nullable: true },
-    ],
+    section: "Выдача",
+    group: "gifting",
+    fields: [{ key: "gifting_profile_url", label: "Профиль Steam, с которого дарятся игры", type: "text", nullable: true }],
   },
   {
     section: "Условия участия",
@@ -73,156 +66,51 @@ const PLATFORM_FORMS = [
   },
 ];
 
-const PRIZE_FORM = {
-  section: "Призы",
-  kinds: Object.keys(prizeKinds).map((k) => ({ value: k, label: k === "steam_gift" ? "Игра в подарок (Steam)" : k })),
-  storeCountries: [
-    { value: "nl", label: "Нидерланды (EUR)" },
-    { value: "de", label: "Германия (EUR)" },
-    { value: "fi", label: "Финляндия (EUR)" },
-  ],
-};
-
-const EMPTY_GAME_CONFIG = { allowance: { per_period: 1, period: "calendar_day" }, source: { type: "weighted_draw", outcomes: [] } };
-
-const prizeForm = (p) => ({
-  id: p.id, kind: p.kind, title: p.title, quantity: p.quantity, price_cap_minor: p.price_cap_minor, currency: p.currency,
-  award_rule: p.award_rule, meta: p.meta ?? {},
-});
-
 /** Everything the editor needs: the descriptors and the current values (R11). */
 export async function editorState(eventId, now = new Date()) {
-  const event = await prisma.event.findUnique({ where: { id: eventId }, include: { prizes: { where: { retired_at: null }, orderBy: { created_at: "asc" } } } });
+  const event = await prisma.event.findUnique({ where: { id: eventId } });
   if (!event) throw new EventError(404, "Событие не найдено");
+  const mechanic = getMechanic(event.mechanic);
   return {
-    mechanicForm: getMechanic(event.mechanic).adminForm,
+    mechanicForm: mechanic.adminForm,
+    editableAfterStart: mechanic.editableAfterStart ?? [],
     platformForms: PLATFORM_FORMS,
-    prizeForm: PRIZE_FORM,
     started: hasStarted(event, now),
     values: {
-      game_config: Object.keys(event.game_config ?? {}).length ? event.game_config : EMPTY_GAME_CONFIG,
-      participation: { top_list_size: event.top_list_size, gifting_profile_url: event.gifting_profile_url },
+      game_config: Object.keys(event.game_config ?? {}).length ? event.game_config : mechanic.emptyConfig,
+      gifting: { gifting_profile_url: event.gifting_profile_url },
       eligibility: event.eligibility ?? {},
-      prizes: event.prizes.map(prizeForm),
     },
   };
 }
 
-function validateRules(event, form) {
-  const errors = {};
-  const mechanic = getMechanic(event.mechanic);
-  const gameConfig = collect(errors, "game_config", mechanic.configSchema.safeParse(form.game_config, RU));
-  const eligibility = collect(errors, "eligibility", eventEligibilitySchema.safeParse(form.eligibility ?? {}, RU));
-  const participation = collect(errors, "participation", eventParticipationSchema.safeParse(form.participation ?? {}, RU));
-
-  const prizes = [];
-  const seen = new Set();
-  (Array.isArray(form.prizes) ? form.prizes : []).forEach((raw, i) => {
-    const prize = collect(errors, `prizes.${i}`, prizeFormSchema.safeParse(raw, RU));
-    if (!prize) return;
-    let kind;
-    try {
-      kind = getPrizeKind(prize.kind);
-    } catch {
-      errors[`prizes.${i}.kind`] = "Неизвестный тип приза";
-      return;
-    }
-    const meta = collect(errors, `prizes.${i}.meta`, kind.metaSchema.safeParse(prize.meta ?? {}, RU));
-    const ruleKey = prize.award_rule.type === "top" ? `top:${prize.award_rule.rank}` : `milestone:${prize.award_rule.threshold}`;
-    if (seen.has(ruleKey)) {
-      errors[`prizes.${i}.award_rule`] = prize.award_rule.type === "top" ? "Приз за это место уже есть" : "Приз за этот порог уже есть";
-    }
-    seen.add(ruleKey);
-    prizes.push({ ...prize, meta: meta ?? prize.meta, _index: i });
-  });
-  return { errors, gameConfig, eligibility, participation, prizes };
-}
-
-const prizeData = (p) => ({
-  kind: p.kind, title: p.title, quantity: p.quantity, price_cap_minor: p.price_cap_minor, currency: p.currency,
-  award_rule: p.award_rule, meta: p.meta,
-});
-
-/** Units in use: every award not forfeited (a forfeit returns its unit). */
-const usedUnits = (tx, prizeId) => tx.eventAward.count({ where: { prize_id: prizeId, status: { not: "forfeited" } } });
-
-/** Key order differs between a parsed form and a value read back from jsonb. */
-const canonical = (v) =>
-  Array.isArray(v) ? v.map(canonical)
-  : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])]))
-  : v;
-const sameJson = (a, b) => JSON.stringify(canonical(a ?? null)) === JSON.stringify(canonical(b ?? null));
-
-const AFTER_START_PRIZE = "Событие уже началось: у приза можно только поднять лимит, добавить количество или поменять название";
-
 /**
- * Upsert the prizes by id, never deleting one (§III). After the start only a higher cap,
- * more stock and a new title are allowed (FR-004a). Collects errors; writes nothing itself.
- */
-async function planPrizeWrites(tx, event, prizes, { started, now, errors }) {
-  const existing = new Map(event.prizes.map((p) => [p.id, p]));
-  const kept = new Set();
-  const writes = [];
-  for (const p of prizes) {
-    const old = p.id ? existing.get(p.id) : null;
-    if (p.id && !old) {
-      errors[`prizes.${p._index}.id`] = "Приз не найден в этом событии";
-      continue;
-    }
-    if (!old) {
-      if (started) errors[`prizes.${p._index}`] = "Событие уже началось — новый приз добавить нельзя";
-      else writes.push(() => tx.eventPrize.create({ data: { event_id: event.id, ...prizeData(p), remaining: p.quantity } }));
-      continue;
-    }
-    kept.add(old.id);
-    const used = await usedUnits(tx, old.id);
-    if (started) {
-      const frozenChanged = p.kind !== old.kind || p.currency !== old.currency || !sameJson(p.award_rule, old.award_rule) || !sameJson(p.meta, old.meta);
-      if (frozenChanged) errors[`prizes.${p._index}`] = AFTER_START_PRIZE;
-      if (p.price_cap_minor < old.price_cap_minor) errors[`prizes.${p._index}.price_cap_minor`] = "Событие уже началось — лимит можно только поднять";
-      if (old.quantity == null ? p.quantity != null : p.quantity == null || p.quantity < old.quantity) {
-        errors[`prizes.${p._index}.quantity`] = "Событие уже началось — количество можно только увеличить";
-      }
-    }
-    if (p.quantity != null && p.quantity < used) errors[`prizes.${p._index}.quantity`] = `Уже выдано ${used} — количество не может быть меньше`;
-    const remaining = p.quantity == null ? null : p.quantity - used;
-    writes.push(() => tx.eventPrize.update({ where: { id: old.id }, data: { ...prizeData(p), remaining, retired_at: null } }));
-  }
-  for (const old of event.prizes) {
-    if (kept.has(old.id) || old.retired_at) continue;
-    if (started) errors[`prizes.retire.${old.id}`] = `Событие уже началось — приз «${old.title}» убрать нельзя`;
-    else writes.push(() => tx.eventPrize.update({ where: { id: old.id }, data: { retired_at: now } }));
-  }
-  return writes;
-}
-
-/**
- * «Настроить»: one editor before and after the start (FR-004, FR-004a). The rules freeze
- * at the start whatever the form sends; the readiness check runs whenever a start is set,
- * because the event goes live by itself.
+ * «Настроить»: one editor before and after the start (FR-004, FR-004a, FR-044). The rules,
+ * rewards included, freeze at the start except the mechanic's `editableAfterStart` keys;
+ * the readiness check runs whenever a start is set, because the event goes live by itself.
  */
 export async function configureEvent(eventId, form, now = new Date()) {
   const result = await prisma.$transaction(async (tx) => {
-    const event = await tx.event.findUnique({ where: { id: eventId }, include: { prizes: { orderBy: { created_at: "asc" } } } });
+    const event = await tx.event.findUnique({ where: { id: eventId } });
     if (!event) throw new EventError(404, "Событие не найдено");
-    const started = hasStarted(event, now);
-    const { errors, gameConfig, eligibility, participation, prizes } = validateRules(event, form);
-    const stored = getMechanic(event.mechanic).configSchema.safeParse(event.game_config, RU);
-    if (started && gameConfig && !sameJson(gameConfig, stored.success ? stored.data : event.game_config)) {
-      errors.game_config = "Событие уже началось — правила игры менять нельзя";
+    const mechanic = getMechanic(event.mechanic);
+    const errors = {};
+    let gameConfig = collect(errors, "game_config", mechanic.configSchema.safeParse(form.game_config, RU));
+    const eligibility = collect(errors, "eligibility", eventEligibilitySchema.safeParse(form.eligibility ?? {}, RU));
+    const gifting = collect(errors, "gifting", eventGiftingSchema.safeParse(form.gifting ?? {}, RU));
+    if (gameConfig && hasStarted(event, now)) {
+      const frozen = freezeConfig(mechanic, event.game_config, gameConfig);
+      if (frozen.error) errors.game_config = frozen.error;
+      gameConfig = frozen.config;
     }
-    const writes = await planPrizeWrites(tx, event, prizes, { started, now, errors });
     if (Object.keys(errors).length) throw new AdminFormError(errors);
 
-    const values = { eligibility, ...participation, ...(started ? {} : { game_config: gameConfig }) };
-    addAll(errors, validateReadiness({ ...event, ...values }, prizes));
+    const values = { eligibility, gifting_profile_url: gifting.gifting_profile_url, game_config: gameConfig };
+    addAll(errors, validateReadiness({ ...event, ...values }).map((e) => (e.field === "gifting_profile_url" ? { ...e, field: "gifting.gifting_profile_url" } : e)));
     if (Object.keys(errors).length) throw new AdminFormError(errors);
-
-    for (const write of writes) await write();
-    return tx.event.update({ where: { id: eventId }, data: values, include: { prizes: true } });
+    return tx.event.update({ where: { id: eventId }, data: values });
   }, TX_OPTIONS);
   clearEventCache();
-  clearTopCache(eventId);
   return result;
 }
 
@@ -244,6 +132,9 @@ export async function prepareEventSave(existing, payload, now = new Date()) {
     const v = payload[key];
     data[key] = v === "" || v === undefined ? null : v;
   }
+  if (existing && "mechanic" in payload && payload.mechanic !== existing.mechanic) {
+    errors.mechanic = "Механику события нельзя изменить после создания";
+  }
   if (!existing) {
     data.mechanic ??= "points";
     try {
@@ -261,7 +152,10 @@ export async function prepareEventSave(existing, payload, now = new Date()) {
   }
   if ("title" in data && !data.title?.trim()) errors.title = "Укажите название";
   if ("description" in data) data.description = data.description ?? "";
-  if ("frontend" in data) collect(errors, "frontend", eventFrontendSchema.safeParse(data.frontend, RU));
+  if ("frontend" in data && collect(errors, "frontend", eventFrontendSchema.safeParse(data.frontend, RU)) !== undefined) {
+    const mismatch = frontendMismatch(data.frontend, data.mechanic ?? existing?.mechanic);
+    if (mismatch) errors.frontend = mismatch;
+  }
   for (const key of DATE_FIELDS) {
     if (data[key] == null) continue;
     const d = new Date(data[key]);
@@ -275,10 +169,9 @@ export async function prepareEventSave(existing, payload, now = new Date()) {
     addAll(errors, afterStart);
     Object.assign(data, dates);
   }
-  const merged = { ...(existing ?? { eligibility: {}, game_config: {}, top_list_size: 10 }), ...data };
+  const merged = { ...(existing ?? { eligibility: {}, game_config: {} }), ...data };
   if (merged.starts_at) {
-    const prizes = existing ? await prisma.eventPrize.findMany({ where: { event_id: existing.id, retired_at: null } }) : [];
-    addAll(errors, validateReadiness(merged, prizes));
+    addAll(errors, validateReadiness(merged));
   } else {
     addAll(errors, validateEventDates(merged));
   }
@@ -287,40 +180,36 @@ export async function prepareEventSave(existing, payload, now = new Date()) {
 
 /* ───────────── The award queue ───────────── */
 
+/** Shown above the queue: the system never checks a price (FR-037, FR-046). */
+export const QUEUE_HINT = "Проверьте цену в Steam перед «Подарено»; если игра дороже лимита — «Отклонить»";
+
 /** Display fields for the award queue and list (contract, `queue`). */
 export async function awardMarkers(awards) {
   if (awards.length === 0) return new Map();
-  const users = await prisma.user.findMany({ where: { id: { in: [...new Set(awards.map((a) => a.user_id))] } }, select: { id: true, username: true } });
-  const userById = new Map(users.map((u) => [u.id, u]));
+  const participants = await prisma.eventParticipant.findMany({
+    where: { OR: awards.map((a) => ({ event_id: a.event_id, user_id: a.user_id })) },
+    select: { event_id: true, user_id: true, steam_id: true, user: { select: { username: true } } },
+  });
+  const byKey = new Map(participants.map((p) => [`${p.event_id}:${p.user_id}`, p]));
   return new Map(awards.map((a) => {
-    const prize = a.prize;
-    const kind = getPrizeKind(prize.kind);
-    const choice = a.choice;
-    let price = "";
-    if (choice) {
-      if (choice.price_unchecked || choice.price_minor == null) price = "Цена не проверена";
-      else price = `${kind.formatMoney(choice.price_minor, choice.price_currency ?? prize.currency)}${choice.price_minor > prize.price_cap_minor ? " — выше лимита" : ""}`;
-    }
+    const p = byKey.get(`${a.event_id}:${a.user_id}`);
     return [a.id, {
-      username: userById.get(a.user_id)?.username ?? "",
-      prize_label: prizeLabel(prize, kind),
-      cap_minor: prize.price_cap_minor,
-      game: choice?.app_name ?? choice?.app_url ?? "",
-      game_url: choice?.app_url ?? "",
-      price,
-      target_url: a.target?.steam?.url ?? "",
+      username: p?.user.username ?? "",
+      reward_label: rewardLabel(a.reward),
+      cap_minor: a.reward.cap_minor,
+      game_url: a.choice?.app_url ?? "",
+      steam_url: p ? steamProfileUrl(p.steam_id) : "",
     }];
   }));
 }
 
-/** The queue for one event, sorted by cap, highest first, then by age. */
+/** The open awards of one event: highest cap first, then oldest. */
 export async function eventQueue(eventId) {
   const awards = await prisma.eventAward.findMany({
     where: { event_id: eventId, status: { in: ["chosen", "rejected", "pending_choice"] } },
-    include: { prize: true },
     orderBy: { created_at: "asc" },
   });
-  awards.sort((a, b) => b.prize.price_cap_minor - a.prize.price_cap_minor);
+  awards.sort((a, b) => b.reward.cap_minor - a.reward.cap_minor);
   const markers = await awardMarkers(awards);
   return awards.map((a) => ({ id: a.id, status: a.status, reason: a.reason, ...markers.get(a.id) }));
 }
@@ -329,6 +218,7 @@ export async function eventQueue(eventId) {
 
 const STATUS_LABEL = { pending_choice: "Ждёт выбора", chosen: "Игра выбрана", rejected: "Отклонён", delivered: "Подарено", forfeited: "Аннулирован" };
 export const awardStatusLabel = (s) => STATUS_LABEL[s] ?? s;
+export const awardStatusOptions = () => Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }));
 
 const recordJson = (context) => context.record?.toJSON(context.currentAdmin);
 
@@ -395,7 +285,7 @@ export function eventActions(components) {
       icon: "List",
       component: components.EventQueue,
       isVisible: ({ record }) => awardsFixed(record),
-      handler: guarded(async (request, context) => ({ queue: await eventQueue(context.record.params.id) })),
+      handler: guarded(async (request, context) => ({ queue: await eventQueue(context.record.params.id), hint: QUEUE_HINT })),
     },
   };
 }
@@ -459,39 +349,53 @@ export function awardActions(components) {
         if (request.method !== "post") return { form: "changeSteamProfile" };
         const parsed = steamProfileBodySchema.safeParse({ steam_url: request.payload?.steam_url ?? "" }, RU);
         if (!parsed.success) throw new AdminFormError({ steam_url: parsed.error.issues[0].message });
-        const { awards_updated } = await changeSteamProfile(awardId(context), parsed.data);
-        return { notice: { message: `Профиль изменён, обновлено призов: ${awards_updated}`, type: "success" }, done: true };
+        await changeSteamProfile(awardId(context), parsed.data);
+        return { notice: { message: "Профиль Steam участника изменён", type: "success" }, done: true };
       }),
     },
   };
 }
 
-/** Participant actions: the actions list. */
+const goTo = (url) => async (request, response, context) => ({ record: recordJson(context), redirectUrl: url(context.record.params) });
+
+/** Participant actions: links to the participant's awards and to their plays in the mechanic's view. */
 export function participantActions() {
   return {
-    actions: {
+    awards: {
+      actionType: "record",
+      label: "Призы →",
+      icon: "Gift",
+      component: false,
+      handler: goTo((p) => `/admin/resources/EventAward?filters.event=${p.event}&filters.user=${p.user}`),
+    },
+    plays: {
       actionType: "record",
       label: "Ходы →",
       icon: "Activity",
       component: false,
-      handler: async (request, response, context) => ({
-        record: recordJson(context),
-        redirectUrl: `/admin/resources/EventAction?filters.event=${context.record.params.event_id}&filters.user=${context.record.params.user_id}`,
-      }),
+      handler: goTo((p) => `/admin/resources/EventPointsSpin?filters.event=${p.event}&filters.user=${p.user}`),
     },
   };
 }
 
 /* ───────────── List / show decorations ───────────── */
 
-const PHASE_LABEL = { draft: "Черновик", active: "Идёт", claiming: "Выбор призов", hidden: "Скрыто" };
+const PHASE_LABEL = { draft: "Черновик", active: "Идёт", claiming: "Выбор игр", delivering: "Выдача призов", hidden: "Скрыто" };
 
 /** After hook for Event list/show: adds the computed phase. */
-export function decorateEvents(response) {
+export async function decorateEvents(response) {
   const records = response.records ?? (response.record ? [response.record] : []);
-  for (const r of records) {
-    const event = Object.fromEntries(DATE_FIELDS.map((k) => [k, r.params[k] || null]));
-    r.params.phase = PHASE_LABEL[getPhase(event, new Date())] ?? "";
+  try {
+    const open = await prisma.eventAward.groupBy({
+      by: ["event_id"], where: { event_id: { in: records.map((r) => r.params.id) }, status: { in: ["pending_choice", "chosen", "rejected"] } }, _count: { _all: true },
+    });
+    const openBy = new Map(open.map((o) => [o.event_id, o._count._all]));
+    for (const r of records) {
+      const event = Object.fromEntries([...DATE_FIELDS, "awards_fixed_at"].map((k) => [k, r.params[k] || null]));
+      r.params.phase = PHASE_LABEL[getPhase({ ...event, open_awards: openBy.get(r.params.id) ?? 0 }, new Date())] ?? "";
+    }
+  } catch (err) {
+    console.error("[Admin] Event phases failed:", err);
   }
   return response;
 }
@@ -500,11 +404,11 @@ export function decorateEvents(response) {
 export async function decorateAwards(response) {
   const records = response.records ?? (response.record ? [response.record] : []);
   try {
-    const awards = await prisma.eventAward.findMany({ where: { id: { in: records.map((r) => r.params.id) } }, include: { prize: true } });
+    const awards = await prisma.eventAward.findMany({ where: { id: { in: records.map((r) => r.params.id) } } });
     const markers = await awardMarkers(awards);
     for (const r of records) {
       const m = markers.get(r.params.id);
-      if (m) Object.assign(r.params, { prize_label: m.prize_label, game: m.game, price: m.price, target_url: m.target_url });
+      if (m) Object.assign(r.params, { reward_label: m.reward_label, game_url: m.game_url, steam_url: m.steam_url });
       r.params.status_label = awardStatusLabel(r.params.status);
     }
   } catch (err) {
@@ -513,19 +417,9 @@ export async function decorateAwards(response) {
   return response;
 }
 
-/** After hook for Participant list/show: computed place and the Steam link. */
-export async function decorateParticipants(response) {
+/** After hook for Participant list/show: the Steam link. */
+export function decorateParticipants(response) {
   const records = response.records ?? (response.record ? [response.record] : []);
-  try {
-    const rows = await prisma.eventParticipant.findMany({ where: { id: { in: records.map((r) => r.params.id) } }, include: { user: true } });
-    for (const r of records) {
-      const row = rows.find((x) => x.id === r.params.id);
-      if (!row) continue;
-      r.params.place = (await getPlace(row.event_id, row, row.user)) ?? "—";
-      r.params.steam_url = row.kind_data?.steam?.url ?? "";
-    }
-  } catch (err) {
-    console.error("[Admin] Participant place failed:", err);
-  }
+  for (const r of records) r.params.steam_url = r.params.steam_id ? steamProfileUrl(r.params.steam_id) : "";
   return response;
 }

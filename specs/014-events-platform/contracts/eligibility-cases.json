@@ -1,5 +1,5 @@
 {
- "description": "Shared eligibility cases. Loaded by api/tests/unit/event-eligibility.test.js and workers/tests/event-eligibility.test.ts; both implementations must give the same answer. Conditions: banned (always), registered_before (user.created_at must be strictly before it, a plain timestamp comparison), min_shouts (all of the user's non-deleted shouts). Dates are ISO; 'now' is the evaluation instant.",
+ "description": "Eligibility cases for api/src/events/eligibility.js, loaded by api/tests/unit/event-eligibility.test.js. Only the API checks eligibility (join, play, choice); the worker's award calculation excludes only banned users and the system account. Conditions: banned (always), registered_before (user.created_at must be strictly before it, a plain timestamp comparison), min_shouts (all of the user's non-deleted shouts). Dates are ISO; 'now' is the evaluation instant.",
  "now": "2027-01-03T00:00:00Z",
  "cases": [
   {

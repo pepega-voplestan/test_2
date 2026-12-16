@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { EventAward, EventPageState, EventPhase } from '../types';
-import { plural, pluralize, POINT_FORMS, ATTEMPT_FORMS } from '../utils/plural';
 import { EventRequestError, type UseEvent } from './useEvent';
 
-/* Building blocks shared by the generic EventPage and every front end (the wheel). */
+/* The shell's building blocks, shared by every mechanic's page and every front end. */
 
 export function formatMoney(minor: number, currency: string): string {
   const value = (minor / 100).toLocaleString('ru-RU', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -25,7 +24,8 @@ export const errorText = (err: unknown): string =>
 
 export const PHASE_LABEL: Record<EventPhase, string> = {
   active: 'Идёт',
-  claiming: 'Выбор призов',
+  claiming: 'Выбор игр',
+  delivering: 'Выдача призов',
 };
 
 const card = 'bg-th-feed rounded-xl p-5 mb-4';
@@ -35,7 +35,7 @@ const input =
   'flex-1 min-w-0 bg-th-ring/5 rounded-lg px-3 py-2 text-base text-th-text outline-none ring-1 ring-th-ring/10 placeholder:text-th-text-4 focus:ring-2 focus:ring-th-ring/20';
 
 /** Re-render every `ms` (countdowns). */
-function useTick(ms: number) {
+export function useTick(ms: number) {
   const [, setN] = useState(0);
   useEffect(() => {
     const id = setInterval(() => setN((n) => n + 1), ms);
@@ -178,86 +178,7 @@ export const SteamProfileSection: React.FC<{ event: UseEvent }> = ({ event }) =>
   );
 };
 
-/** Points, place, milestones and the distance to the next one (US1-8). */
-export const ProgressSection: React.FC<{ state: EventPageState }> = ({ state }) => {
-  const me = state.me;
-  const milestones = state.event.view.milestones;
-  const points = me?.points ?? 0;
-  return (
-    <div className={card}>
-      {me ? (
-        <div className="flex items-baseline gap-4 flex-wrap mb-3">
-          <div className="text-3xl font-bold text-th-text">{pluralize(points, POINT_FORMS)}</div>
-          {me.place != null && <div className="text-th-text-3 text-sm">{me.place}-е место</div>}
-        </div>
-      ) : (
-        <div className="text-th-text-3 text-sm mb-3">Вы ещё не участвуете.</div>
-      )}
-      {me?.next_milestone && state.event.phase === 'active' && (
-        <div className="text-sm text-th-text-3 mb-3">
-          До следующего приза: {pluralize(me.next_milestone.remaining, POINT_FORMS)}
-        </div>
-      )}
-      {milestones.length > 0 && (
-        <ul className="space-y-1">
-          {milestones.map((m) => (
-            <li key={m.threshold} className={`text-sm flex justify-between gap-3 ${points >= m.threshold ? 'text-th-text' : 'text-th-text-4'}`}>
-              <span>
-                {points >= m.threshold ? '✓ ' : ''}
-                {pluralize(m.threshold, POINT_FORMS)}
-              </span>
-              <span>{m.prize_title}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {state.event.view.top_prizes.map((t) => (
-        <div key={t.rank} className="text-sm text-th-text-3 mt-2">
-          {t.rank}-е место в конце события: {t.prize_title}
-        </div>
-      ))}
-    </div>
-  );
-};
-
-/** The next-action countdown. Front ends draw their own act control. */
-export const ActionStatus: React.FC<{ event: UseEvent }> = ({ event }) => {
-  useTick(30_000);
-  const state = event.state!;
-  const me = state.me;
-  if (!me || state.event.phase !== 'active') return null;
-  if (me.actions_left > 0) {
-    return <div className="text-sm text-th-text-3 mb-4">Сегодня осталось: {pluralize(me.actions_left, ATTEMPT_FORMS)}</div>;
-  }
-  if (me.next_action_at) {
-    const wait = new Date(me.next_action_at).getTime() - (Date.now() + event.clockOffset);
-    return <div className="text-sm text-th-text-3 mb-4">Следующая попытка через {formatWait(wait)}</div>;
-  }
-  return null;
-};
-
-export const TopList: React.FC<{ state: EventPageState }> = ({ state }) => {
-  if (state.top.length === 0) return null;
-  return (
-    <div className={card}>
-      <div className="text-th-text font-semibold mb-2">Лучшие участники</div>
-      <ol className="space-y-1">
-        {state.top.map((row) => (
-          <li key={row.place} className="flex justify-between text-sm text-th-text-3">
-            <span>
-              {row.place}. {row.username}
-            </span>
-            <span>
-              {row.points} {plural(row.points, POINT_FORMS)}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-};
-
-/** A Steam store link form; the server checks the link and the price (FR-036). */
+/** A Steam store link form; the server checks only that it is a store game page (FR-036). */
 const StoreLinkForm: React.FC<{ cta: string; onSave: (url: string) => Promise<void> }> = ({ cta, onSave }) => {
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -299,14 +220,11 @@ const StoreLinkForm: React.FC<{ cta: string; onSave: (url: string) => Promise<vo
 const ChoiceLine: React.FC<{ choice: EventAward['choice'] }> = ({ choice }) => {
   if (!choice) return null;
   return (
-    <div className="text-sm text-th-text-3 mt-1">
+    <div className="text-sm text-th-text-3 mt-1 break-all">
+      Игра:{' '}
       <a href={choice.app_url} target="_blank" rel="noreferrer" className="underline">
-        {choice.app_name || choice.app_url}
+        {choice.app_url.replace('https://', '')}
       </a>
-      {' — '}
-      {choice.price_unchecked || choice.price_minor == null
-        ? 'Цена не проверена'
-        : formatMoney(choice.price_minor, choice.price_currency || 'EUR')}
     </div>
   );
 };
@@ -322,17 +240,24 @@ const AWARD_STATUS: Record<EventAward['status'], string> = {
 export const AwardsSection: React.FC<{ event: UseEvent }> = ({ event }) => {
   const state = event.state!;
   if (state.awards.length === 0) return null;
+  const closed = state.event.phase === 'delivering';
   return (
     <div className={card}>
       <div className="text-th-text font-semibold mb-2">Ваши призы</div>
+      {state.event.phase === 'claiming' && (
+        <div className="text-xs text-th-text-4 mb-3">
+          Выберите игру в магазине Steam не дороже лимита. Администрация проверит цену перед подарком.
+        </div>
+      )}
+      {closed && <div className="text-sm text-th-text-3 mb-3">Выбор игры закрыт</div>}
       <ul className="space-y-4">
         {state.awards.map((a) => (
           <li key={a.id}>
             <div className="flex justify-between gap-3 text-sm">
-              <span className="text-th-text">{a.prize_title}</span>
+              <span className="text-th-text">{a.reward.title}</span>
               <span className="text-th-text-3">{AWARD_STATUS[a.status]}</span>
             </div>
-            <div className="text-xs text-th-text-4">Лимит: {formatMoney(a.cap_minor, a.currency)}</div>
+            <div className="text-xs text-th-text-4">Лимит цены: {formatMoney(a.reward.cap_minor, a.currency)}</div>
             <ChoiceLine choice={a.choice} />
             {a.reason && (a.status === 'rejected' || a.status === 'forfeited') && (
               <div className="text-sm text-th-text-3 mt-1">Причина: {a.reason}</div>

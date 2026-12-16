@@ -15,10 +15,10 @@ const state = (frontend: string | null) => ({
   event: {
     slug: 'winter-sale-2026', title: 'Зима', description: '', mechanic: 'points', frontend, phase: 'active',
     dates: { starts_at: null, ends_at: null, claim_ends_at: null },
-    view: { outcomes: [], allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_prizes: [] },
+    view: { outcomes: [], allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_rewards: [], currency: 'EUR' },
   },
   eligibility: { eligible: true, reasons: [] },
-  me: null, top: [], awards: [], gifting_profile_url: null,
+  me: null, awards: [], game: { me: null, top: [] }, gifting_profile_url: null,
 });
 
 afterEach(() => {
@@ -35,6 +35,31 @@ describe('EventPage', () => {
     await waitFor(() => expect(screen.getByText('Оформление события не найдено')).toBeTruthy());
     expect(spy.mock.calls.some((c) => String(c[0]).includes('no-such-frontend'))).toBe(true);
     spy.mockRestore();
+  });
+
+  it('a frontend of another mechanic is refused the same way', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const body = state('winter-wheel');
+    serve({ ...body, event: { ...body.event, mechanic: 'quiz' } });
+    render(<EventPage slug="winter-sale-2026" />);
+    await waitFor(() => expect(screen.getByText('Оформление события не найдено')).toBeTruthy());
+    spy.mockRestore();
+  });
+
+  it('a read-only event after «Выбрать игру до» says «Выдача призов» and «Выбор игры закрыт»', async () => {
+    const body = state(null);
+    serve({
+      ...body,
+      event: { ...body.event, phase: 'delivering' },
+      me: { steam_url: 'https://steamcommunity.com/profiles/76561198000000001' },
+      awards: [{ id: 'a1', status: 'pending_choice', reward: { title: 'Игра до 5 €', cap_minor: 500, min_points: 300 }, currency: 'EUR', choice: null, reason: null, delivered_at: null, can_choose: false }],
+      game: { me: { points: 300, place: 1, next_milestone: null, plays_left: 0, next_play_at: null }, top: [] },
+    });
+    render(<EventPage slug="winter-sale-2026" />);
+    await waitFor(() => expect(screen.getByText('Выдача призов')).toBeTruthy());
+    expect(screen.getByText('Выбор игры закрыт')).toBeTruthy();
+    expect(screen.queryByText(/Следующая попытка/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Выбрать' })).toBeNull();
   });
 
   it('no frontend gets the generic page with the join form', async () => {

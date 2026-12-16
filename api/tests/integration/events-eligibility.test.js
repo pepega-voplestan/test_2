@@ -44,7 +44,7 @@ describe("Events: eligibility and abuse protection (US5)", () => {
       const act = await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() });
       expect(act.status).toBe(403);
       expect(act.body.reasons).toEqual([text]);
-      expect(await prisma().eventAction.count()).toBe(0);
+      expect(await prisma().eventPointsSpin.count()).toBe(0);
     });
   }
 
@@ -78,6 +78,6 @@ describe("Events: eligibility and abuse protection (US5)", () => {
     const res = await agent.post(`/api/v1/events/${event.slug}/act`).send({ idempotency_key: key() });
     // A banned account's session is refused by auth; either way the action is not recorded.
     expect([401, 403]).toContain(res.status);
-    expect(await prisma().eventAction.count()).toBe(0);
+    expect(await prisma().eventPointsSpin.count()).toBe(0);
   });
 });

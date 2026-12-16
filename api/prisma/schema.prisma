@@ -32,8 +32,9 @@ model User {
   gifFavorites          GifFavorite[]
   userGifs              UserGif[]
   eventParticipants     EventParticipant[]
-  eventActions          EventAction[]
   eventAwards           EventAward[]
+  eventPointsScores     EventPointsScore[]
+  eventPointsSpins      EventPointsSpin[]
 
   @@index([username(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_users_username_trgm")
   @@map("users")
@@ -324,122 +325,125 @@ model Notification {
 
 /**
  * ───────────── Events platform (feature 014) ─────────────
- * Every jsonb column is written only through its Zod schema (helpers/validation.js,
- * or the mechanic / prize-kind module). Nothing here is ever hard-deleted.
+ * Shell tables (events, participants, awards) hold no mechanic data; a mechanic's own
+ * tables are event_<mechanic>_*. Every jsonb column is written only through its Zod
+ * schema. Nothing here is ever hard-deleted.
  */
 
-model Event {
-  id                     String    @id @default(uuid())
-  slug                   String    @unique
-  title                  String
-  description            String    @default("")
-  mechanic               String
-  frontend               String? // null → generic page; otherwise one of FRONTENDS (events/frontends.js)
-  starts_at              DateTime? // null or in the future → draft
-  ends_at                DateTime?
-  claim_ends_at          DateTime?
-  game_config            Json      @default("{}") // frozen once starts_at has passed
-  eligibility            Json      @default("{}")
-  gifting_profile_url    String?
-  top_list_size          Int       @default(10)
-  awards_fixed_at        DateTime?
-  unclaimed_forfeited_at DateTime?
-  created_at             DateTime  @default(now())
-  updated_at             DateTime  @default(now()) @updatedAt
+enum EventMechanic {
+  points
 
-  prizes       EventPrize[]
+  @@map("event_mechanic")
+}
+
+enum EventAwardStatus {
+  pending_choice
+  chosen
+  rejected
+  delivered
+  forfeited
+
+  @@map("event_award_status")
+}
+
+model Event {
+  id                  String        @id @default(uuid())
+  slug                String        @unique
+  title               String
+  description         String        @default("")
+  mechanic            EventMechanic
+  frontend            String? // null → the mechanic's default page; otherwise a FRONTENDS key of this mechanic
+  starts_at           DateTime? // null or in the future → draft
+  ends_at             DateTime?
+  claim_ends_at       DateTime? // «Выбрать игру до»
+  game_config         Json          @default("{}") // the mechanic's rules, rewards included; frozen at the start
+  eligibility         Json          @default("{}")
+  gifting_profile_url String?
+  awards_fixed_at     DateTime?
+  created_at          DateTime      @default(now())
+  updated_at          DateTime      @default(now()) @updatedAt
+
   participants EventParticipant[]
-  actions      EventAction[]
   awards       EventAward[]
+  pointsScores EventPointsScore[]
+  pointsSpins  EventPointsSpin[]
 
   @@map("events")
 }
 
-model EventPrize {
-  id              String    @id @default(uuid())
-  event_id        String
-  kind            String
-  title           String
-  quantity        Int?
-  remaining       Int?
-  price_cap_minor Int
-  currency        String    @default("EUR")
-  award_rule      Json
-  meta            Json      @default("{}")
-  retired_at      DateTime?
-  created_at      DateTime  @default(now())
-
-  event  Event        @relation(fields: [event_id], references: [id], onDelete: Restrict)
-  awards EventAward[]
-
-  @@index([event_id])
-  @@map("event_prizes")
-}
-
 model EventParticipant {
-  id                String    @id @default(uuid())
-  event_id          String
-  user_id           String
-  steam_id          String // steamID64 from the profiles/ link; one Steam account per event
-  points            Int       @default(0)
-  reached_points_at DateTime?
-  state             Json      @default("{}")
-  kind_data         Json      @default("{}")
-  last_action_at    DateTime?
-  joined_at         DateTime  @default(now())
+  id        String   @id @default(uuid())
+  event_id  String
+  user_id   String
+  steam_id  String // steamID64 from the profiles/ link; the gift goes here
+  joined_at DateTime @default(now())
 
-  event Event @relation(fields: [event_id], references: [id], onDelete: Restrict)
-  user  User  @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  event       Event             @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User              @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  awards      EventAward[]
+  pointsScore EventPointsScore?
+  pointsSpins EventPointsSpin[]
 
   @@unique([event_id, user_id])
   @@unique([event_id, steam_id])
-  @@index([event_id, points(sort: Desc), reached_points_at])
   @@map("event_participants")
 }
 
-model EventAction {
+model EventAward {
+  id           String           @id @default(uuid())
+  event_id     String
+  user_id      String
+  reward       Json // copy of the reward entry at fixing
+  status       EventAwardStatus
+  choice       Json?
+  reason       String?
+  delivered_at DateTime?
+  created_at   DateTime         @default(now())
+  updated_at   DateTime         @default(now()) @updatedAt
+
+  event       Event            @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  participant EventParticipant @relation(fields: [event_id, user_id], references: [event_id, user_id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([event_id, user_id])
+  @@index([event_id, status])
+  @@map("event_awards")
+}
+
+/// Points mechanic: one row per participant, created at join. A single-column id because
+/// the AdminJS Prisma adapter cannot address a composite key.
+model EventPointsScore {
+  id                String    @id @default(uuid())
+  event_id          String
+  user_id           String
+  points            Int       @default(0)
+  reached_points_at DateTime?
+
+  event       Event            @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  participant EventParticipant @relation(fields: [event_id, user_id], references: [event_id, user_id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([event_id, user_id])
+  @@index([event_id, points(sort: Desc), reached_points_at])
+  @@map("event_points_scores")
+}
+
+/// Points mechanic: one row per play, append-only.
+model EventPointsSpin {
   id              String   @id @default(uuid())
   event_id        String
   user_id         String
-  kind            String
   idempotency_key String
   period_key      String
-  points_delta    Int
-  input           Json     @default("{}")
-  result          Json
+  outcome_index   Int
+  points          Int
   created_at      DateTime
 
-  event  Event        @relation(fields: [event_id], references: [id], onDelete: Restrict)
-  user   User         @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  awards EventAward[]
+  event       Event            @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  participant EventParticipant @relation(fields: [event_id, user_id], references: [event_id, user_id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([event_id, user_id, idempotency_key])
   @@index([event_id, user_id, period_key])
-  @@map("event_actions")
-}
-
-model EventAward {
-  id             String    @id @default(uuid())
-  event_id       String
-  user_id        String
-  prize_id       String
-  action_id      String?
-  status         String // pending_choice | chosen | rejected | delivered | forfeited
-  choice         Json?
-  target         Json      @default("{}")
-  reason         String?
-  forfeit_reason String? // claim_expired | admin
-  delivered_at   DateTime?
-  created_at     DateTime  @default(now())
-  updated_at     DateTime  @default(now()) @updatedAt
-
-  event  Event        @relation(fields: [event_id], references: [id], onDelete: Restrict)
-  user   User         @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  prize  EventPrize   @relation(fields: [prize_id], references: [id], onDelete: Restrict)
-  action EventAction? @relation(fields: [action_id], references: [id], onDelete: Restrict)
-
-  @@index([event_id, status])
-  @@index([event_id, user_id])
-  @@index([prize_id])
-  @@map("event_awards")
+  @@map("event_points_spins")
 }
