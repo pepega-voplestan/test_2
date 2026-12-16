@@ -23,7 +23,6 @@ const FRONTEND_LABELS = { "winter-wheel": "Зимнее колесо" };
 const frontendOptions = () => Object.entries(FRONTENDS).map(([value, mechanic]) => ({
   value, label: `${FRONTEND_LABELS[value] ?? value} (${mechanics[mechanic]?.title ?? mechanic})`,
 }));
-const mechanicOptions = () => Object.entries(mechanics).map(([value, m]) => ({ value, label: m.title }));
 
 /** `before` for the default new / edit: whitelist, validate, freeze (contract, "Event before hook"). */
 export async function eventBeforeSave(request, context) {
@@ -57,7 +56,7 @@ export function eventResources(components) {
         properties: {
           id: { isVisible: false },
           description: { type: "textarea", isRequired: false },
-          mechanic: { availableValues: mechanicOptions(), description: "Выбирается при создании, потом не меняется." },
+          mechanic: { description: "Выбирается при создании, потом не меняется." },
           frontend: {
             isRequired: false,
             availableValues: frontendOptions(),

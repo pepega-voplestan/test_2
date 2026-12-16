@@ -90,10 +90,10 @@ describe("events admin resources", () => {
     for (const f of ["starts_at", "ends_at", "claim_ends_at"]) expect(properties[f].components).toEqual({ edit: "DateMsk", show: "DateMsk", list: "DateMsk" });
   });
 
-  it("the create form offers the mechanic, listing every registered mechanic by its Russian name", () => {
+  it("the create form offers the mechanic straight from the enum", () => {
     const { editProperties, properties } = resource("Event").options;
     expect(editProperties).toContain("mechanic");
-    expect(properties.mechanic.availableValues).toEqual([{ value: "points", label: "Очки" }]);
+    expect(properties.mechanic.availableValues).toBeUndefined();
   });
 
   it("Award and Participant actions are registered", () => {
