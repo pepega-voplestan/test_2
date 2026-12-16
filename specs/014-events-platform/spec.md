@@ -280,7 +280,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 
 - **FR-057**: A migration MUST seed the first event as a draft with no dates:
   - slug `winter-sale-2026`, the winter sale title, mechanic `points`, front end `winter-wheel`
-  - allowance 1 per day; outcomes +10 (29.1%), +20 (25%), +30 (18%), +50 (12%), +75 (8%), +100 (5%), +200 (2%), «Джекпот» +500 (0.7%), «Суперджекпот» +1000 (0.2%)
+  - allowance 3 per day; outcomes +3 (29.1%), +5 (25%), +10 (18%), +15 (12%), +20 (8%), +30 (5%), +60 (2%), «Джекпот» +300 (0.7%), «Суперджекпот» +600 (0.2%). About 40 points a day, as with one larger spin, so the thresholds below stay; the jackpots stay large so the top tier remains reachable by luck
   - rewards: 300 → game up to 5 €; 500 → up to 15 €; 1100 → up to 30 €; place 1 → up to 100 €
   - top list 10
   - eligibility: «Зарегистрирован до» switched on with no value, at least 1 shout

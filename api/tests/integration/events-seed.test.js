@@ -31,10 +31,11 @@ describe("Events: the seeded first event (T058)", () => {
     await disconnectDb();
   });
 
-  it("is a draft with no dates, on the winter wheel, with nine outcomes", async () => {
+  it("is a draft with no dates, on the winter wheel, with three spins a day over nine outcomes", async () => {
     const e = await prisma.event.findUnique({ where: { id: SEED_ID } });
     expect(e).toMatchObject({ slug: "winter-sale-2026", mechanic: "points", frontend: "winter-wheel", starts_at: null, ends_at: null, claim_ends_at: null });
-    expect(e.game_config.source.outcomes).toHaveLength(9);
+    expect(e.game_config.allowance).toEqual({ per_period: 3, period: "calendar_day" });
+    expect(e.game_config.source.outcomes.map((o) => o.points)).toEqual([3, 5, 10, 15, 20, 30, 60, 300, 600]);
     expect(e.game_config.top_list_size).toBe(10);
     expect(e.eligibility).toEqual({ registered_before: null, min_shouts: 1 });
     expect(e.gifting_profile_url).toBeNull();
