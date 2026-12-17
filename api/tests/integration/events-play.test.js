@@ -84,9 +84,51 @@ describe("Events: play (US1)", () => {
     const xml = (body) => new Response(`<?xml version="1.0"?><profile>${body}</profile>`, { status: 200 });
     let fetchSpy;
     beforeEach(() => {
+      // The keyless path unless a test sets a key.
+      vi.stubEnv("STEAM_API_KEY", "");
       fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => xml(`<steamID64>${ID}</steamID64><steamID><![CDATA[Nick]]></steamID>`));
     });
-    afterEach(() => fetchSpy.mockRestore());
+    afterEach(() => {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+    });
+
+    describe("with STEAM_API_KEY", () => {
+      const WEB_ID = "76561198000000088";
+      const webApi = (response, status = 200) => new Response(JSON.stringify({ response }), { status });
+      const urls = () => fetchSpy.mock.calls.map((c) => new URL(c[0]).host);
+      beforeEach(() => vi.stubEnv("STEAM_API_KEY", "test-key"));
+
+      it("the Web API resolves the nickname; the XML profile is not asked", async () => {
+        fetchSpy.mockResolvedValueOnce(webApi({ success: 1, steamid: WEB_ID }));
+        const event = await createEvent();
+        const res = await (await player()).agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "someone" });
+        expect(res.status).toBe(201);
+        expect(res.body.me.steam_url).toBe(`https://steamcommunity.com/profiles/${WEB_ID}`);
+        expect(urls()).toEqual(["api.steampowered.com"]);
+        const asked = new URL(fetchSpy.mock.calls[0][0]);
+        expect(asked.pathname).toBe("/ISteamUser/ResolveVanityURL/v1/");
+        expect([asked.searchParams.get("key"), asked.searchParams.get("vanityurl")]).toEqual(["test-key", "someone"]);
+      });
+
+      it("the Web API's no match is a 400 at once, without the XML profile", async () => {
+        fetchSpy.mockResolvedValueOnce(webApi({ success: 42, message: "No match" }));
+        const event = await createEvent();
+        const res = await (await player()).agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "nobody-here" });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe(STEAM_NOT_FOUND);
+        expect(urls()).toEqual(["api.steampowered.com"]);
+      });
+
+      it("a failing Web API (bad key, outage) falls back to the XML profile", async () => {
+        fetchSpy.mockResolvedValueOnce(webApi(undefined, 403));
+        const event = await createEvent();
+        const res = await (await player()).agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "someone" });
+        expect(res.status).toBe(201);
+        expect(res.body.me.steam_url).toBe(`https://steamcommunity.com/profiles/${ID}`);
+        expect(urls()).toEqual(["api.steampowered.com", "steamcommunity.com"]);
+      });
+    });
 
     it("an id/ link, a bare nickname and a bare SteamID64 all join, stored as the SteamID64", async () => {
       for (const steam_url of ["https://steamcommunity.com/id/someone/", "someone", ID]) {
