@@ -199,18 +199,23 @@
         position: fixed;
         top: 52px;
         left: 0;
-        width: 100%;
+        right: 0;
+        margin-inline: auto;
+        /* The clip is 4:3 and always shown whole: full width, or on a wider window as tall as the
+           screen and centred. Then its sides fade into the page like its bottom; --side is the gap
+           on each side, so a clip that fills the width gets no side fade. */
+        width: min(100%, calc((100vh - 52px) * 4 / 3));
         height: auto;
-        /* The clip is 4:3: on a wide window full width is taller than the screen, so cap it and crop
-           mostly sky, keeping the tree and snowman in view. Narrower windows show the whole clip. */
-        max-height: calc(100vh - 52px);
-        object-fit: cover;
-        object-position: center 70%;
+        --side: clamp(0px, calc((100vw - (100vh - 52px) * 4 / 3) / 2), 220px);
         z-index: -1;
         pointer-events: none;
         will-change: transform;
-        -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
-        mask-image: linear-gradient(to bottom, #000 70%, transparent);
+        -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent),
+          linear-gradient(to right, transparent, #000 var(--side), #000 calc(100% - var(--side)), transparent);
+        -webkit-mask-composite: source-in;
+        mask-image: linear-gradient(to bottom, #000 70%, transparent),
+          linear-gradient(to right, transparent, #000 var(--side), #000 calc(100% - var(--side)), transparent);
+        mask-composite: intersect;
       }
       body:has(> .winter-backdrop) .app-shell {
         background-color: transparent;
