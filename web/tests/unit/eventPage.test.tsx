@@ -33,7 +33,8 @@ describe('EventPage', () => {
     serve(state('no-such-frontend'));
     render(<EventPage slug="winter-sale-2026" />);
     await waitFor(() => expect(screen.getByText('Оформление события не найдено')).toBeTruthy());
-    expect(spy.mock.calls.some((c) => String(c[0]).includes('no-such-frontend'))).toBe(true);
+    // Logged from an effect, which can run after the text is on screen.
+    await waitFor(() => expect(spy.mock.calls.some((c) => String(c[0]).includes('no-such-frontend'))).toBe(true));
     spy.mockRestore();
   });
 
