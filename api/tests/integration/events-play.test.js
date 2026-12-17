@@ -107,18 +107,41 @@ describe("Events: play (US1)", () => {
       expect(res.status).toBe(409);
     });
 
-    it("an unknown nickname is 400, an unreachable Steam is 502; nothing is stored", async () => {
+    it("an unknown nickname is 400, an unreachable Steam is 503 after one retry; nothing is stored", async () => {
       const event = await createEvent();
       const { agent } = await player();
       fetchSpy.mockResolvedValueOnce(xml("<error><![CDATA[The specified profile could not be found.]]></error>"));
       let res = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "nobody-here" });
       expect(res.status).toBe(400);
       expect(res.body).toMatchObject({ error: STEAM_NOT_FOUND, field: "steam_url" });
-      fetchSpy.mockRejectedValueOnce(new Error("timeout"));
+      fetchSpy.mockClear();
+      fetchSpy.mockRejectedValueOnce(new Error("timeout")).mockRejectedValueOnce(new Error("timeout"));
       res = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "someone" });
-      expect(res.status).toBe(502);
+      // 503, not 502: Cloudflare would replace a 502 with its own page.
+      expect(res.status).toBe(503);
       expect(res.body.error).toBe(STEAM_UNAVAILABLE);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(await prisma().eventParticipant.count()).toBe(0);
+    });
+
+    it("a Steam hiccup is retried once: a 429, then the profile, joins", async () => {
+      const event = await createEvent();
+      const { agent } = await player();
+      fetchSpy.mockClear();
+      fetchSpy.mockResolvedValueOnce(new Response("", { status: 429 }));
+      const res = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "someone" });
+      expect(res.status).toBe(201);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("a 404 from Steam is not retried", async () => {
+      const event = await createEvent();
+      const { agent } = await player();
+      fetchSpy.mockClear();
+      fetchSpy.mockResolvedValueOnce(new Response("", { status: 404 }));
+      const res = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "someone" });
+      expect(res.status).toBe(503);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
   });
 
