@@ -23,7 +23,8 @@ export async function resolveSteamProfile(steam) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     text = await res.text();
-  } catch {
+  } catch (err) {
+    console.warn(`[Events] Steam nickname lookup failed for "${steam.vanity}": ${err.message}${err.cause ? ` (${err.cause.code ?? err.cause.message})` : ""}`);
     throw new EventError(502, STEAM_UNAVAILABLE, { field: "steam_url" });
   }
   const id = text.match(/<steamID64>(7656119\d{10})<\/steamID64>/)?.[1];
