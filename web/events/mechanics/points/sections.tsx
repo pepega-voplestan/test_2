@@ -49,14 +49,18 @@ export const ProgressSection: React.FC<{ state: PointsPageState }> = ({ state })
   );
 };
 
-/** Plays left today, or the countdown to the next one; only while the event is active. */
-export const PlayStatus: React.FC<{ event: UseEvent }> = ({ event }) => {
+/**
+ * Today's plays while the event is active: how many are left, or how long until the next one
+ * (null when not joined or not active). Re-renders every 30 s, and fetches the page again once
+ * the countdown is over, so an open tab gets the new day's plays without a reload.
+ */
+export function usePlayClock(event: UseEvent): { playsLeft: number; waitMs: number | null } | null {
   useTick(30_000);
   const state = event.state!;
   const me = state.game.me;
-  const nextPlayAt = me && state.event.phase === 'active' && me.plays_left === 0 ? me.next_play_at : null;
+  const active = me != null && state.event.phase === 'active';
+  const nextPlayAt = active && me.plays_left === 0 ? me.next_play_at : null;
   const { clockOffset, refetch } = event;
-  // The new day's plays come from the server: fetch once the countdown is over, so an open tab gets them without a reload.
   // Depends on `state` so that a fetch landing a little early (clock skew) schedules another one.
   useEffect(() => {
     if (!nextPlayAt) return;
@@ -64,14 +68,18 @@ export const PlayStatus: React.FC<{ event: UseEvent }> = ({ event }) => {
     const id = setTimeout(refetch, Math.max(wait, 0) + NEXT_PLAY_MARGIN_MS);
     return () => clearTimeout(id);
   }, [nextPlayAt, clockOffset, refetch, state]);
-  if (!me || state.event.phase !== 'active') return null;
-  if (me.plays_left > 0) {
-    return <div className="text-sm text-th-text-3 mb-4">Сегодня осталось: {pluralize(me.plays_left, ATTEMPT_FORMS)}</div>;
+  if (!active) return null;
+  return { playsLeft: me.plays_left, waitMs: nextPlayAt ? new Date(nextPlayAt).getTime() - (Date.now() + clockOffset) : null };
+}
+
+/** Plays left today, or the countdown to the next one; only while the event is active. */
+export const PlayStatus: React.FC<{ event: UseEvent }> = ({ event }) => {
+  const clock = usePlayClock(event);
+  if (!clock) return null;
+  if (clock.playsLeft > 0) {
+    return <div className="text-sm text-th-text-3 mb-4">Сегодня осталось: {pluralize(clock.playsLeft, ATTEMPT_FORMS)}</div>;
   }
-  if (me.next_play_at) {
-    const wait = new Date(me.next_play_at).getTime() - (Date.now() + event.clockOffset);
-    return <div className="text-sm text-th-text-3 mb-4">Следующая попытка через {formatWait(wait)}</div>;
-  }
+  if (clock.waitMs != null) return <div className="text-sm text-th-text-3 mb-4">Следующая попытка через {formatWait(clock.waitMs)}</div>;
   return null;
 };
 

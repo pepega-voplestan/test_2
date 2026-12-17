@@ -1,13 +1,12 @@
 import React, { useRef, useState } from 'react';
 import type { FrontendProps } from '../../../frontends';
-import WheelSpinner, { type WheelHandle } from './WheelSpinner';
+import WheelSpinner, { type WheelCenter, type WheelHandle } from './WheelSpinner';
 import WinterBackdrop from './WinterBackdrop';
-import WheelOdds from './WheelOdds';
 import { WinterHeader, WinterProgress, WinterTopList } from './winterSections';
-import { AwardsSection, EligibilityNotice, errorText, SafetyNote, SteamProfileSection } from '../../../sections';
-import { canPlay, PlayStatus } from '../sections';
+import { AwardsSection, EligibilityNotice, errorText, formatWait, SafetyNote, SteamProfileSection } from '../../../sections';
+import { canPlay, usePlayClock } from '../sections';
 import type { PointsPageState } from '../../../../types';
-import { pluralize, POINT_FORMS } from '../../../../utils/plural';
+import { ATTEMPT_FORMS, plural, pluralize, POINT_FORMS } from '../../../../utils/plural';
 
 /** The wheel: the `winter-wheel` front end for the points mechanic. */
 const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
@@ -17,6 +16,9 @@ const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
   const [spinning, setSpinning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const canSpin = canPlay(state);
+  // The hub shows today's spins left; the wait for the next one is a line under the button.
+  const clock = usePlayClock(event);
+  const center: WheelCenter | null = clock && { value: String(clock.playsLeft), caption: plural(clock.playsLeft, ATTEMPT_FORMS) };
 
   const spin = async () => {
     setSpinning(true);
@@ -47,7 +49,7 @@ const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
       <SteamProfileSection event={event} />
       <div className="wheel-card neon-frame neon-winter bg-th-card rounded-2xl p-6 flex flex-col items-center gap-3 mx-2 my-3 mb-6 text-center">
         <div className="wheel-snow" aria-hidden="true" />
-        <WheelSpinner ref={wheel} outcomes={state.event.view.outcomes} />
+        <WheelSpinner ref={wheel} outcomes={state.event.view.outcomes} center={center} />
         {canSpin && (
           <button
             className="px-6 py-2.5 rounded-full font-semibold text-white bg-gradient-to-r from-sky-500 to-indigo-500 shadow-[0_0_18px_rgba(56,189,248,0.45)] hover:from-sky-400 hover:to-indigo-400 disabled:opacity-50 disabled:shadow-none disabled:cursor-not-allowed transition-all"
@@ -62,8 +64,9 @@ const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
             {message}
           </div>
         )}
-        <PlayStatus event={event} />
-        <WheelOdds outcomes={state.event.view.outcomes} />
+        {clock?.playsLeft === 0 && clock.waitMs != null && (
+          <div className="text-sm text-th-text-3">Следующая попытка через {formatWait(clock.waitMs)}</div>
+        )}
       </div>
       <WinterProgress state={state} />
       <AwardsSection event={event} />

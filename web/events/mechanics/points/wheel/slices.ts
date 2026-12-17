@@ -1,6 +1,6 @@
 /**
- * Wheel geometry. Slices are proportional to outcome weights, so jackpots are visibly
- * thin (FR-058). Angles are degrees clockwise from the pointer at the top.
+ * Wheel geometry. Angles are degrees clockwise from the pointer at the top. The winter wheel
+ * draws equal slices (computeSlices of equal weights); proportional slices remain possible.
  */
 export interface Slice {
   start: number;
@@ -22,11 +22,12 @@ export function computeSlices(weights: number[]): Slice[] {
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 /**
- * The rotation, at least `minRotation`, that puts slice `index`'s middle under the pointer.
+ * The rotation, at least `minRotation`, that puts slice `index`'s middle (or a point `fromMiddle`
+ * degrees past it) under the pointer.
  * Rotating the wheel by R moves a point at angle a to a + R, so we need mid + R ≡ 0 (mod 360).
  */
-export function landingRotation(slices: Slice[], index: number, minRotation: number): number {
-  const offset = mod(-slices[index].mid - minRotation, 360);
+export function landingRotation(slices: Slice[], index: number, minRotation: number, fromMiddle = 0): number {
+  const offset = mod(-(slices[index].mid + fromMiddle) - minRotation, 360);
   return minRotation + offset;
 }
 
@@ -51,25 +52,34 @@ export function slicePath(slice: Slice, r: number): string {
 }
 
 /**
- * Spread marker angles so neighbours are at least `minGap` apart: markers that would overlap
- * are grouped and fanned out evenly around their group's mean. Returns angles in input order.
- * (Wrap-around at 0°/360° is not handled: the seeded jackpots sit together before 360°.)
+ * A random display order for the slices (outcome indices, clockwise from the pointer). Display
+ * only: the server's outcome_index still names the outcome, and the wheel lands wherever that
+ * outcome was drawn. Jackpots get at least `minApart` other slices between them all the way
+ * round, or as many as there are to share out evenly. `random` is injectable for tests.
  */
-export function spreadAngles(angles: number[], minGap: number): number[] {
-  type Group = { ids: number[]; mean: number };
-  const half = (g: Group) => ((g.ids.length - 1) * minGap) / 2;
-  const groups: Group[] = angles
-    .map((a, i) => ({ ids: [i], mean: a }))
-    .sort((x, y) => x.mean - y.mean);
-  for (let k = 0; k < groups.length - 1; ) {
-    const [g, h] = [groups[k], groups[k + 1]];
-    if (h.mean - half(h) - (g.mean + half(g)) < minGap) {
-      const ids = [...g.ids, ...h.ids];
-      groups.splice(k, 2, { ids, mean: (g.mean * g.ids.length + h.mean * h.ids.length) / ids.length });
-      k = Math.max(0, k - 1); // the wider group may now reach its left neighbour
-    } else k++;
-  }
-  const out: number[] = [];
-  for (const g of groups) g.ids.forEach((id, j) => (out[id] = g.mean - half(g) + j * minGap));
-  return out;
+export function displayOrder(outcomes: { jackpot: boolean }[], minApart = 3, random: () => number = Math.random): number[] {
+  const shuffle = <T,>(items: T[]) => {
+    const a = [...items];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+  const jackpots = shuffle(outcomes.flatMap((o, i) => (o.jackpot ? [i] : [])));
+  const others = shuffle(outcomes.flatMap((o, i) => (o.jackpot ? [] : [i])));
+  if (jackpots.length === 0) return others;
+  // Split the other slices into one gap after each jackpot: the minimum first, the rest at random.
+  const floor = jackpots.length > 1 ? Math.min(minApart, Math.floor(others.length / jackpots.length)) : 0;
+  const gaps = jackpots.map(() => floor);
+  for (let left = others.length - floor * jackpots.length; left > 0; left--) gaps[Math.floor(random() * gaps.length)]++;
+  const order: number[] = [];
+  let next = 0;
+  jackpots.forEach((j, k) => {
+    order.push(j, ...others.slice(next, next + gaps[k]));
+    next += gaps[k];
+  });
+  // Turn the ring by a random amount so the first slice is not always a jackpot.
+  const turn = Math.floor(random() * order.length);
+  return [...order.slice(turn), ...order.slice(0, turn)];
 }

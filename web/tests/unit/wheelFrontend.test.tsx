@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import WheelFrontend from '../../events/mechanics/points/wheel/WheelFrontend';
 import { computeSlices, sliceAtPointer } from '../../events/mechanics/points/wheel/slices';
 import type { UseEvent } from '../../events/useEvent';
@@ -56,7 +56,9 @@ describe('WheelFrontend', () => {
     const rotor = container.querySelector('svg path')!.parentElement!.parentElement!;
     const rotation = Number(rotor.getAttribute('transform')!.match(/rotate\(([-\d.]+)/)![1]);
     expect(rotation).toBeGreaterThanOrEqual(720);
-    expect(sliceAtPointer(computeSlices(outcomes.map((o) => o.weight)), rotation)).toBe(1);
+    // The slices are drawn in a shuffled order: read it back from the labels.
+    const drawn = [...rotor.querySelectorAll(':scope > g > text')].map((t) => outcomes.find((o) => o.label === t.textContent)!);
+    expect(drawn[sliceAtPointer(computeSlices(drawn.map(() => 1)), rotation)].label).toBe('+20');
     expect(event.settle).toHaveBeenCalled();
   });
 
@@ -136,7 +138,7 @@ describe('WheelFrontend', () => {
     expect(screen.queryByText('Вы не можете участвовать')).toBeNull();
   });
 
-  it('the seeded wheel: one label size, +60 labelled, gold badges for the thin jackpots, and an odds row', () => {
+  it('the seeded wheel: equal slices, every label inside at one regular size, jackpots starred in red, no chances shown', () => {
     const seeded = [
       ...[[3, 291], [5, 250], [10, 180], [15, 120], [20, 80], [30, 50], [60, 20]].map(([points, weight]) => ({ label: `+${points}`, points, weight, jackpot: false })),
       { label: 'Джекпот', points: 300, weight: 7, jackpot: true },
@@ -146,13 +148,35 @@ describe('WheelFrontend', () => {
     event.state!.event.view.outcomes = seeded;
     const { container } = render(<WheelFrontend event={event} />);
     const labels = [...container.querySelectorAll('svg g > g > path + text')];
-    expect(labels.map((t) => t.textContent)).toEqual(['+3', '+5', '+10', '+15', '+20', '+30', '+60']);
-    expect(new Set(labels.map((t) => t.getAttribute('font-size')))).toEqual(new Set(['12']));
-    const badges = screen.getAllByTestId('jackpot-badge');
-    expect(badges.map((b) => b.textContent)).toEqual(['300', '600']);
-    const odds = within(screen.getByRole('list', { name: 'Шансы' })).getAllByRole('listitem').map((li) => li.textContent);
-    expect(odds[0]).toBe('+329\u00a0%');
-    expect(odds[7]).toBe('★ Джекпот +3000,7\u00a0%');
-    expect(odds[8]).toBe('★ Суперджекпот +6000,2\u00a0%');
+    expect(labels.map((t) => t.textContent).sort()).toEqual(['+10', '+15', '+20', '+3', '+30', '+5', '+60', '★ +300', '★ +600']);
+    expect(new Set(labels.map((t) => t.getAttribute('font-size'))).size).toBe(1);
+    expect(new Set(labels.map((t) => t.getAttribute('font-weight')))).toEqual(new Set(['400']));
+    const jackpotFills = labels.filter((t) => t.textContent!.startsWith('★')).map((t) => t.previousElementSibling!.getAttribute('fill'));
+    expect(jackpotFills).toEqual(['url(#wheel-jackpot)', 'url(#wheel-jackpot)']);
+    const fillOf = (label: string) => labels.find((t) => t.textContent === label)!.previousElementSibling!.getAttribute('fill');
+    expect([fillOf('+3'), fillOf('+5')]).toEqual(['#c99a1e', '#d0702a']);
+    // Every regular prize its own colour, whatever the shuffle.
+    const regular = labels.filter((t) => !t.textContent!.startsWith('★')).map((t) => t.previousElementSibling!.getAttribute('fill'));
+    expect(new Set(regular).size).toBe(7);
+    // Every slice spans the same angle, whatever its weight.
+    const turns = [...container.querySelectorAll('svg g > g > text')].map((t) => Number(t.getAttribute('transform')!.match(/rotate\(([-\d.]+)/)![1]));
+    const steps = turns.slice(1).map((t, i) => t - turns[i]);
+    for (const step of steps) expect(step).toBeCloseTo(40);
+    expect(container.textContent).not.toMatch(/%/);
+  });
+
+  it('the hub shows the spins left today; the wait is a line under the button', () => {
+    const event = makeEvent();
+    event.state!.game.me = { ...GAME_ME, plays_left: 3 };
+    render(<WheelFrontend event={event} />);
+    expect(screen.getByTestId('wheel-center').textContent).toBe('3попытки');
+    expect(screen.queryByText(/Следующая попытка/)).toBeNull();
+    cleanup();
+
+    const used = makeEvent();
+    used.state!.game.me = { ...GAME_ME, plays_left: 0, next_play_at: new Date(Date.now() + 2 * 3600_000).toISOString() };
+    render(<WheelFrontend event={used} />);
+    expect(screen.getByTestId('wheel-center').textContent).toBe('0попыток');
+    expect(screen.getByText('Следующая попытка через 2 ч')).toBeTruthy();
   });
 });

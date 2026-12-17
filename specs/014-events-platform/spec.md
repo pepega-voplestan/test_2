@@ -284,7 +284,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
   - rewards: 300 → game up to 5 €; 500 → up to 15 €; 1100 → up to 30 €; place 1 → up to 100 €
   - top list 10
   - eligibility: «Зарегистрирован до» switched on with no value, at least 1 shout
-- **FR-058**: The wheel front end MUST draw slices in proportion to the weights, so jackpots are visibly thin; labels share one size and a jackpot too thin for its label gets a gold badge outside the rim, and a row under the wheel lists every outcome with its chance. The spin MUST start on press and settle on the server's result. The page MUST state «мы никогда не просим пароль или оплату». It does not name a gifting profile: gifts come from the admin's own account, which is not stored.
+- **FR-058**: The wheel front end MUST draw equal slices whatever the weights (the chances are the server's weights, and the page does not show them), in a random order (once per page load; display only, the server's outcome index still decides) with at least 3 other slices between any two jackpots, every label inside its slice at one size and jackpots in Christmas red. The hub shows today's spins left; the wait for the next one is a line under the button. The spin MUST start on press and settle on the server's result. The page MUST state «мы никогда не просим пароль или оплату». It does not name a gifting profile: gifts come from the admin's own account, which is not stored.
 
 *(Removed, numbers not reused: FR-019, FR-020, FR-031, FR-034, FR-048, FR-049, FR-052, FR-053.)*
 
