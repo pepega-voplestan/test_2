@@ -85,6 +85,11 @@ describe('WheelFrontend', () => {
     const event = makeEvent();
     render(<WheelFrontend event={event} />);
     fireEvent.click(screen.getByRole('button', { name: 'Изменить' }));
+    // The saved link, unchanged (give or take spaces), cannot be sent again.
+    const save = screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Новая ссылка на ваш профиль Steam'), { target: { value: ` ${event.state!.me!.steam_url} ` } });
+    expect(save.disabled).toBe(true);
     const next = 'https://steamcommunity.com/profiles/76561198000000002';
     fireEvent.change(screen.getByLabelText('Новая ссылка на ваш профиль Steam'), { target: { value: next } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));

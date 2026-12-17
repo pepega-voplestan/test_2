@@ -80,10 +80,13 @@ const SteamLinkForm: React.FC<{ label: string; cta: string; initial?: string; on
   const [url, setUrl] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Saving the link already on file would only cost a request (and a Steam lookup for a nickname).
+  const unchanged = !url.trim() || url.trim() === initial.trim();
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
+        if (unchanged) return;
         setBusy(true);
         setError(null);
         try {
@@ -110,7 +113,7 @@ const SteamLinkForm: React.FC<{ label: string; cta: string; initial?: string; on
           placeholder={STEAM_PLACEHOLDER}
           autoComplete="off"
         />
-        <button className={button} disabled={busy || !url.trim()} type="submit">
+        <button className={button} disabled={busy || unchanged} type="submit">
           {cta}
         </button>
         {onCancel && (

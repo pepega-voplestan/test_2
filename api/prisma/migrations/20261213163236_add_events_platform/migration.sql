@@ -163,7 +163,7 @@ VALUES (
   '00000000-0000-4000-8000-0000000e0001',
   'winter-sale-2026',
   'Зимняя распродажа',
-  'Крутите колесо три раза в день, копите очки и выигрывайте игры в Steam.',
+  'Крутите колесо три раза в день, копите очки и получите шанс выиграть игру в Steam.',
   'points',
   'winter-wheel',
   '{"allowance":{"per_period":3,"period":"calendar_day"},"source":{"type":"weighted_draw","outcomes":[
