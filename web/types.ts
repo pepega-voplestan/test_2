@@ -216,6 +216,8 @@ export interface PointsView {
   allowance: { per_period: number; period: string };
   milestones: { min_points: number; title: string; cap_minor: number }[];
   top_rewards: { top_rank: number; title: string; cap_minor: number }[];
+  /** 0 hides the top list. */
+  top_list_size: number;
   currency: string;
 }
 

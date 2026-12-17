@@ -219,7 +219,7 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 - The 014 migration also creates the system user «🛡️ Администрация» (`00000000-0000-4000-8000-000000000001`) and seeds the draft event `winter-sale-2026` (frontend `winter-wheel`, page `/winter-sale-2026`) with no dates; it goes live once an admin sets ready dates
 - **SC-003 audit**: the SQL that lists over-allowance spins, spins at/after `ends_at` and scores that differ from the sum of their spins is in `specs/014-events-platform/quickstart.md` (scenario 7)
 
-**Event concurrency**: advisory locks always in the order evfix (event) → evp (participant); the Steam uniqueness is the DB unique index, not a lock. A play (`withPlayTx`) holds evfix shared, award fixing holds it exclusive. The clock is `clock_timestamp()` read after the locks, and the idempotency replay comes before the phase check, then participant and eligibility.
+**Event concurrency**: advisory locks always in the order evfix (event) → evp (participant); the Steam uniqueness is the DB unique index, not a lock. A play (`withPlayTx`) and a join (`participation-service.js` `join`) hold evfix shared, award fixing holds it exclusive, so fixing waits for both in flight at `ends_at`. The clock is `clock_timestamp()` read after the locks, and the idempotency replay comes before the phase check, then participant and eligibility.
 
 ## Environment Variables
 

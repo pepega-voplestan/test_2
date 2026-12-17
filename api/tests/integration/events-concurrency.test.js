@@ -127,6 +127,27 @@ describe("Events: concurrency (US1, US5)", () => {
       expect(await prisma().eventPointsSpin.count({ where: { user_id: user.id } })).toBe(0);
     });
 
+    it("a join waits while awards are being fixed (the event lock held exclusive)", async () => {
+      const event = await createEvent();
+      let release;
+      const released = new Promise((r) => (release = r));
+      let ready;
+      const locked = new Promise((r) => (ready = r));
+      const fixing = prisma().$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`evfix:${event.id}`}, 0))`;
+        ready();
+        await released;
+      }, { timeout: 30_000 });
+      await locked;
+      const agent = await authenticatedAgent(await createUser());
+      const pending = agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: steamProfileUrl(nextSteamId()) }).then((r) => r);
+      await waitForLockWaiter();
+      expect(await prisma().eventParticipant.count({ where: { event_id: event.id } })).toBe(0);
+      release();
+      await fixing;
+      expect((await pending).status).toBe(201);
+    });
+
     it("created_at is the clock read after the lock, not the transaction start", async () => {
       const event = await createEvent({ game_config: MANY });
       const { user, agent } = await player(event);

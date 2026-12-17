@@ -21,7 +21,7 @@
 - **Decision**: Take a transaction-scoped advisory lock instead of `SELECT … FOR UPDATE` on the participant row:
   - `pg_advisory_xact_lock(hashtextextended('evp:' || event_id || ':' || user_id, 0))` per participant
   - a second lock `'evs:' || event_id || ':' || social_key`, taken when joining or when the admin changes a Steam target
-  - an event-wide key `'evfix:' || event_id`: every `act` takes it **shared** (`pg_advisory_xact_lock_shared`) before the participant lock; award fixing and recalculation take it **exclusive**. Fixing therefore waits for every action still in flight at `ends_at`, and an action that starts after fixing began sees a clock past `ends_at` and is refused
+  - an event-wide key `'evfix:' || event_id`: every `act` and every join takes it **shared** (`pg_advisory_xact_lock_shared`) before the participant lock; award fixing and recalculation take it **exclusive**. Fixing therefore waits for every action still in flight at `ends_at`, and an action that starts after fixing began sees a clock past `ends_at` and is refused
 
   All are taken through `$queryRaw` inside the transaction. Lock order is always `evfix` → `evp` → `evs` (a key that is not needed is skipped), so they cannot deadlock.
 - **Rationale**: The constraint's meaning is "one writer per participant at a time". `FOR UPDATE` cannot lock a row that does not exist yet, and with `join_mode = on_first_action` the first action creates it, so two parallel first actions would both insert. An advisory lock covers both cases and is released at commit. Constitution §IV allows raw SQL for this; Prisma has no locking API. The raw SQL is confined to `api/src/events/locks.js`.

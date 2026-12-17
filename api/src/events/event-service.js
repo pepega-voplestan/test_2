@@ -11,18 +11,24 @@ import { checkEligibility, reasonTexts } from "./eligibility.js";
 import { OPEN_STATUSES } from "./award-transitions.js";
 import { awardDto } from "./rewards.js";
 import { meDto } from "./participation-service.js";
+import { eventSlugSchema } from "../helpers/validation.js";
 
 const EVENT_TTL_MS = 30_000;
 const bySlug = new Map();
 
 export const countOpenAwards = (db, eventId) => db.eventAward.count({ where: { event_id: eventId, status: { in: OPEN_STATUSES } } });
 
+/** Only existing events are cached, so the cache is bounded by the events table, not by what clients request. */
 export async function getEventBySlug(slug) {
-  if (typeof slug !== "string") return null;
+  if (!eventSlugSchema.safeParse(slug).success) return null;
   const hit = bySlug.get(slug);
   if (hit && Date.now() - hit.at < EVENT_TTL_MS) return hit.event;
   const row = await prisma.event.findUnique({ where: { slug } });
-  const event = row ? { ...row, open_awards: await countOpenAwards(prisma, row.id) } : null;
+  if (!row) {
+    bySlug.delete(slug);
+    return null;
+  }
+  const event = { ...row, open_awards: await countOpenAwards(prisma, row.id) };
   bySlug.set(slug, { event, at: Date.now() });
   return event;
 }

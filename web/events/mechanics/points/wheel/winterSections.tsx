@@ -100,6 +100,8 @@ const Crown: React.FC = () => (
 export const WinterTopList: React.FC<{ state: PointsPageState }> = ({ state }) => {
   const myPlace = state.game.me?.place ?? null;
   const grand = state.event.view.top_rewards.find((t) => t.top_rank === 1);
+  // An empty list means nobody has spun yet, unless the admin hid the list (size 0).
+  if (state.event.view.top_list_size === 0) return null;
   return (
     <section className={card}>
       <h2 className="text-th-text font-semibold">Лучшие участники</h2>

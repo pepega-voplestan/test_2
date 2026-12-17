@@ -31,7 +31,7 @@ The current answers to every question raised so far. How they were reached is in
 - **Phases**: draft until `starts_at` → active → claiming until `claim_ends_at` («Выбрать игру до») → delivering (read-only, while any award is open) → hidden. No status, no publish step, no cancel: an event goes live at `starts_at` by itself, and is stopped early by moving `ends_at` to now.
 - **Rewards**: configured inside the mechanic's rules (`game_config.rewards`), not as stock. Unlimited. Frozen with the rules at the start.
 - **Awards**: fixed when the active phase ends, one per participant: a top place if they hold one, otherwise the highest milestone reached. Each award keeps a copy of the reward it was given.
-- **Eligibility**: «Зарегистрирован до» (a timestamp) and a minimum number of non-deleted shouts, plus not banned. Checked at join, on every play and choice, and on page load. At the end only bans are re-checked, so the shown ranking and the awards always agree.
+- **Eligibility**: «Зарегистрирован до» (a timestamp) and a minimum number of non-deleted shouts, plus not banned. Checked at join, on every play, and on page load. When awards are fixed and when a winner chooses a game, only bans are re-checked, so the shown ranking and the awards always agree and a won award stays choosable.
 - **Choosing a game**: during claiming: choose, change, or re-pick after a rejection.
 - **Price**: not checked by the system. The admin checks the game's price on Steam by hand before gifting and rejects a game over the cap. Caps are in EUR for every event. An automatic check may come later as its own feature.
 - **Deadlines**: one date after the end, «Выбрать игру до»; after it nobody can choose, and the page is read-only until the last award is final. Nothing changes an award by itself: the admin gifts or annuls whatever is left, by hand, at any time.
@@ -149,7 +149,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 
 1. **Given** a logged-out visitor, **When** they open an event path or call any event endpoint, **Then** the page requires login and every request is refused.
 2. **Given** a logged-in user who fails any condition (registered at or after the cutoff, too few non-deleted shouts, banned), **When** they open the page, **Then** they see in Russian which conditions they do not meet and cannot join or play.
-3. **Given** a participant, **When** they play or choose, **Then** eligibility is re-checked and a failing participant is refused.
+3. **Given** a participant, **When** they play, **Then** eligibility is re-checked and a failing participant is refused; **When** they choose a game for an award, **Then** only a ban refuses them.
 4. **Given** a link of the form `steamcommunity.com/id/<name>`, **When** submitted, **Then** it is refused with a hint on where to find the `profiles/7656119…` link.
 5. **Given** a Steam account already used by another participant of the event, **When** a second account joins or changes its link to it, **Then** it is refused with «Этот профиль Steam уже участвует».
 6. **Given** a request to play outside the active phase, **When** it arrives, even one that started just before the end, **Then** it is refused and nothing is recorded.
@@ -166,7 +166,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 - An event ends with no awards at all: it is hidden right at «Выбрать игру до».
 - Two participants tie on points: whoever reached that total first ranks higher; if both have none, whoever joined first.
 - A top-place winner turns out to be a cheat: the admin annuls the award with a reason. The reward does not move to the next participant.
-- A participant deletes shouts after their last play and falls below the minimum: the award is still fixed (eligibility is an entry condition; only bans are re-checked at the end).
+- A participant deletes shouts after their last play and falls below the minimum: the award is still fixed and they can still choose its game (eligibility is an entry condition; only bans are re-checked at the end and at choice).
 - A participant is unbanned after awards were fixed without them: they get no award.
 - The award-fixing step runs twice: the second run changes nothing.
 - Two events are active at once: allowance, points and awards are separate per event.
@@ -215,7 +215,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 **Eligibility**
 
 - **FR-015**: Eligibility MUST be configurable per event with these optional conditions: registered strictly before a given moment; at least N non-deleted shouts. Not being banned MUST always be required. Events MUST NOT read the user's profile links.
-- **FR-016**: Eligibility MUST be checked on join, on every play and choice, and on every page load, and an ineligible user MUST see which conditions they do not meet. When awards are fixed, only bans MUST be re-checked, so the ranking shown during the event is the ranking awards follow.
+- **FR-016**: Eligibility MUST be checked on join, on every play, and on every page load, and an ineligible user MUST see which conditions they do not meet. When awards are fixed and on every game choice, only bans MUST be re-checked, so the ranking shown during the event is the ranking awards follow and a won award cannot be lost to a later shout deletion.
 
 **Participation**
 

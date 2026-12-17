@@ -55,7 +55,7 @@ Admin award actions do not depend on the phase, except «Отклонить».
 
 For each event with `starts_at` set, one step, in its own transaction under the exclusive `evfix:<event_id>` advisory lock and guarded by its marker (FR-039):
 
-**Fix awards** — `now ≥ ends_at`, `awards_fixed_at IS NULL`. Every play holds the same lock shared, so fixing waits for plays in flight.
+**Fix awards** — `now ≥ ends_at`, `awards_fixed_at IS NULL`. Every play and join holds the same lock shared, so fixing waits for plays and joins in flight. Events are fixed one by one; one that fails is logged and retried next minute without holding back the others.
 
 1. Call the mechanic's `computeAwards` (TS copy, `workers/src/mechanics/<name>.ts`): participants not banned and not the system account, in the ranking order; top places by `top_rank`, then each other participant's highest `min_points` reached; one award each.
 2. Create each award as `pending_choice` with `reward` copied.

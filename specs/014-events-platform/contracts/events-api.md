@@ -68,7 +68,7 @@ The page state for the caller. Visible phases: `active`, `claiming`, `delivering
 - **Phase**: `claiming`.
 - **Body**: `{ app_url }`.
 - The link is parsed into `{ app_id, app_url }`; nothing is fetched and no price is checked (the admin checks by hand).
-- **Refusals**: `400 «Нужна ссылка на страницу игры в магазине Steam»`; `409 «Изменить выбор уже нельзя»`; `404` for someone else's award; `403 { error, reasons }` when not eligible.
+- **Refusals**: `400 «Нужна ссылка на страницу игры в магазине Steam»`; `409 «Изменить выбор уже нельзя»`; `404` for someone else's award; `403 { error, reasons }` when banned (the only eligibility condition re-checked at choice, FR-016).
 - **Success**: `200 { award, server_now }`; the award becomes `chosen`.
 
 ## Points mechanic routes
@@ -104,6 +104,7 @@ One spin, inside the shell's `withPlayTx`:
   "allowance": { "per_period", "period" },
   "milestones": [ { "min_points", "title", "cap_minor" } ],
   "top_rewards": [ { "top_rank", "title", "cap_minor" } ],
+  "top_list_size": 10,        // 0 = the top list is hidden (game.top is then [])
   "currency": "EUR"
 },
 "game": {

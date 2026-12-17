@@ -15,7 +15,7 @@ const state = (frontend: string | null) => ({
   event: {
     slug: 'winter-sale-2026', title: 'Зима', description: '', mechanic: 'points', frontend, phase: 'active',
     dates: { starts_at: null, ends_at: null, claim_ends_at: null },
-    view: { outcomes: [], allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_rewards: [], currency: 'EUR' },
+    view: { outcomes: [], allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_rewards: [], top_list_size: 10, currency: 'EUR' },
   },
   eligibility: { eligible: true, reasons: [] },
   me: null, awards: [], game: { me: null, top: [] },

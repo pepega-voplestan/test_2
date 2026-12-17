@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import type { PointsPageState } from '../../../types';
 import { plural, pluralize, POINT_FORMS, ATTEMPT_FORMS } from '../../../utils/plural';
 import { formatWait, useTick } from '../../sections';
@@ -7,6 +7,7 @@ import type { UseEvent } from '../../useEvent';
 /* The points mechanic's sections: progress, the play countdown and the top list. */
 
 const card = 'bg-th-feed rounded-xl p-5 mb-4';
+const NEXT_PLAY_MARGIN_MS = 2_000;
 
 /** Points, place, milestones and the distance to the next one (US1-8). */
 export const ProgressSection: React.FC<{ state: PointsPageState }> = ({ state }) => {
@@ -53,6 +54,16 @@ export const PlayStatus: React.FC<{ event: UseEvent }> = ({ event }) => {
   useTick(30_000);
   const state = event.state!;
   const me = state.game.me;
+  const nextPlayAt = me && state.event.phase === 'active' && me.plays_left === 0 ? me.next_play_at : null;
+  const { clockOffset, refetch } = event;
+  // The new day's plays come from the server: fetch once the countdown is over, so an open tab gets them without a reload.
+  // Depends on `state` so that a fetch landing a little early (clock skew) schedules another one.
+  useEffect(() => {
+    if (!nextPlayAt) return;
+    const wait = new Date(nextPlayAt).getTime() - (Date.now() + clockOffset);
+    const id = setTimeout(refetch, Math.max(wait, 0) + NEXT_PLAY_MARGIN_MS);
+    return () => clearTimeout(id);
+  }, [nextPlayAt, clockOffset, refetch, state]);
   if (!me || state.event.phase !== 'active') return null;
   if (me.plays_left > 0) {
     return <div className="text-sm text-th-text-3 mb-4">Сегодня осталось: {pluralize(me.plays_left, ATTEMPT_FORMS)}</div>;
@@ -65,7 +76,7 @@ export const PlayStatus: React.FC<{ event: UseEvent }> = ({ event }) => {
 };
 
 export const TopList: React.FC<{ state: PointsPageState }> = ({ state }) => {
-  if (state.game.top.length === 0) return null;
+  if (state.event.view.top_list_size === 0 || state.game.top.length === 0) return null;
   return (
     <div className={card}>
       <div className="text-th-text font-semibold mb-2">Лучшие участники</div>

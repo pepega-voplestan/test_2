@@ -5,7 +5,7 @@
  */
 import { prisma } from "../db.js";
 import { getPhase, requirePhase } from "./gate.js";
-import { checkEligibility, reasonTexts } from "./eligibility.js";
+import { REASON_TEXT } from "./eligibility.js";
 import { assertTransition, canChoose } from "./award-transitions.js";
 import { dbClock, lockParticipant } from "./locks.js";
 import { createNotifier } from "./notify.js";
@@ -30,8 +30,9 @@ async function loadAward(tx, awardId) {
 export async function setChoice(userId, event, awardId, { app_url }) {
   const award = await prisma.eventAward.findUnique({ where: { id: awardId } });
   if (!award || award.user_id !== userId || award.event_id !== event.id) throw new EventError(404, "Приз не найден");
-  const { result } = await checkEligibility(prisma, userId, event.eligibility);
-  if (!result.eligible) throw new EventError(403, "Вы не можете участвовать в этом событии", { reasons: reasonTexts(result.reasons) });
+  // Only a ban, as when awards are fixed: a winner who later fell below the entry conditions keeps the award (FR-016).
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { is_banned: true } });
+  if (user?.is_banned) throw new EventError(403, "Вы не можете участвовать в этом событии", { reasons: [REASON_TEXT.banned] });
   const choice = choiceFromStoreLink(app_url);
   if (!choice) throw new EventError(400, "Нужна ссылка на страницу игры в магазине Steam", { field: "app_url" });
 

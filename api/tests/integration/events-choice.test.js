@@ -101,7 +101,7 @@ describe("Events: choices (US2)", () => {
       expect((await other.agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(10) })).status).toBe(404);
     });
 
-    it("an owner who became ineligible gets 403 with reasons", async () => {
+    it("a banned owner is refused and the choice is not saved", async () => {
       const { event, award, agent, user } = await setup(claimingDates());
       await prisma().user.update({ where: { id: user.id }, data: { is_banned: 1 } });
       const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(10) });
@@ -110,13 +110,14 @@ describe("Events: choices (US2)", () => {
       expect((await prisma().eventAward.findUnique({ where: { id: award.id } })).status).toBe("pending_choice");
     });
 
-    it("an owner below the shout requirement gets 403 with the reason text", async () => {
+    it("an owner now below the entry conditions can still choose: only a ban is re-checked (FR-016)", async () => {
       const { event, award, agent } = await setup(claimingDates());
-      await prisma().event.update({ where: { id: event.id }, data: { eligibility: { min_shouts: 5 } } });
+      // The user has no shouts and was registered just now, so both conditions fail.
+      await prisma().event.update({ where: { id: event.id }, data: { eligibility: { min_shouts: 5, registered_before: new Date(Date.now() - HOUR).toISOString() } } });
       clearEventCache();
       const res = await agent.put(`/api/v1/events/${event.slug}/awards/${award.id}/choice`).send({ app_url: url(10) });
-      expect(res.status).toBe(403);
-      expect(res.body.reasons.length).toBe(1);
+      expect(res.status).toBe(200);
+      expect(res.body.award.status).toBe("chosen");
     });
 
     it("the page state lists the award with can_choose", async () => {

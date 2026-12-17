@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import WheelFrontend from '../../events/mechanics/points/wheel/WheelFrontend';
 import { computeSlices, sliceAtPointer } from '../../events/mechanics/points/wheel/slices';
 import type { UseEvent } from '../../events/useEvent';
@@ -20,7 +20,7 @@ function makeEvent(over: { joined?: boolean; phase?: 'active' | 'claiming' } = {
     event: {
       slug: 'winter-sale-2026', frontend: 'winter-wheel', mechanic: 'points', title: 'Колесо', description: '', phase: over.phase ?? 'active',
       dates: { starts_at: null, ends_at: null, claim_ends_at: null },
-      view: { outcomes, allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_rewards: [], currency: 'EUR' },
+      view: { outcomes, allowance: { per_period: 1, period: 'calendar_day' }, milestones: [], top_rewards: [], top_list_size: 10, currency: 'EUR' },
     },
     eligibility: { eligible: true, reasons: [] },
     me: joined ? { steam_url: STEAM } : null,
@@ -33,6 +33,7 @@ function makeEvent(over: { joined?: boolean; phase?: 'active' | 'claiming' } = {
     settle: vi.fn().mockResolvedValue(undefined),
     join: vi.fn().mockResolvedValue(undefined),
     changeSteamProfile: vi.fn().mockResolvedValue(undefined),
+    refetch: vi.fn().mockResolvedValue(undefined),
   } as unknown as UseEvent;
 }
 
@@ -91,5 +92,33 @@ describe('WheelFrontend', () => {
     render(<WheelFrontend event={makeEvent({ phase: 'claiming' })} />);
     expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
     expect(screen.getByText(/Сменить его теперь может только администрация/)).toBeTruthy();
+  });
+
+  it('out of spins: fetches the page again once the next day starts, with no reload', () => {
+    vi.useFakeTimers();
+    try {
+      const event = makeEvent();
+      event.state!.game.me = { ...GAME_ME, plays_left: 0, next_play_at: new Date(Date.now() + 60_000).toISOString() };
+      render(<WheelFrontend event={event} />);
+      act(() => vi.advanceTimersByTime(59_000));
+      expect(event.refetch).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(3_000));
+      expect(event.refetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('top list size 0 hides the top list instead of saying nobody has spun (FR-027)', () => {
+    const event = makeEvent();
+    render(<WheelFrontend event={event} />);
+    expect(screen.getByText('Пока никто не крутил колесо')).toBeTruthy();
+    cleanup();
+
+    const hidden = makeEvent();
+    hidden.state!.event.view.top_list_size = 0;
+    render(<WheelFrontend event={hidden} />);
+    expect(screen.queryByText('Лучшие участники')).toBeNull();
+    expect(screen.queryByText('Пока никто не крутил колесо')).toBeNull();
   });
 });

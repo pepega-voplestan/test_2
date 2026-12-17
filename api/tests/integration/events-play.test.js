@@ -263,6 +263,15 @@ describe("Events: play (US1)", () => {
     expect((await agent.get("/api/v1/events/no-such-event")).status).toBe(404);
   });
 
+  it("a miss is not cached, and a slug that cannot exist is 404 without a lookup", async () => {
+    const { agent } = await player();
+    expect((await agent.get("/api/v1/events/later-event")).status).toBe(404);
+    // Created right after the miss, with no cache clear: found at once, so the miss was never stored.
+    await createEvent({ slug: "later-event" });
+    expect((await agent.get("/api/v1/events/later-event")).status).toBe(200);
+    for (const slug of ["UPPER", "x".repeat(200), "a_b"]) expect((await agent.get(`/api/v1/events/${slug}`)).status).toBe(404);
+  });
+
   it("two events active at once keep separate allowance, points and top lists (FR-007)", async () => {
     const a = await createEvent();
     const b = await createEvent();

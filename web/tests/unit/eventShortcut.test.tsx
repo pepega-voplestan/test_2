@@ -1,30 +1,29 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, createEvent } from '@testing-library/react';
 import EventShortcut, { SHOW_UNTIL } from '../../components/EventShortcut';
 
 const mockUseAuth = vi.fn();
-const mockNavigateTo = vi.fn();
 
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => mockUseAuth() }));
-vi.mock('../../hooks/useRoute', () => ({ navigateTo: (p: string) => mockNavigateTo(p) }));
 
 describe('EventShortcut', () => {
   beforeEach(() => {
     mockUseAuth.mockReturnValue({ user: { id: 'u1' } });
-    mockNavigateTo.mockReset();
   });
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
   });
 
-  it('links to the winter event and navigates inside the app', () => {
+  it('is a plain link to the winter event, left to the global link handler', () => {
     vi.useFakeTimers({ now: SHOW_UNTIL - 1 });
     render(<EventShortcut />);
     const link = screen.getByTitle('Зимняя распродажа');
     expect(link.getAttribute('href')).toBe('/winter-sale-2026');
-    fireEvent.click(link);
-    expect(mockNavigateTo).toHaveBeenCalledWith('/winter-sale-2026');
+    // Handling the click here too would push a second history entry and break Ctrl/Cmd-click.
+    const click = createEvent.click(link);
+    fireEvent(link, click);
+    expect(click.defaultPrevented).toBe(false);
   });
 
   it('is gone after its date', () => {

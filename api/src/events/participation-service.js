@@ -6,7 +6,7 @@ import { prisma } from "../db.js";
 import { requirePhase } from "./gate.js";
 import { getMechanic } from "./mechanics/index.js";
 import { checkEligibility, reasonTexts } from "./eligibility.js";
-import { dbClock, lockParticipant } from "./locks.js";
+import { dbClock, lockEventFixShared, lockParticipant } from "./locks.js";
 import { EventError } from "./errors.js";
 
 const TX_OPTIONS = { timeout: 15_000, maxWait: 10_000 };
@@ -37,6 +37,8 @@ export async function withSteamUniqueness(fn) {
 export async function join(userId, event, steam) {
   const mechanic = getMechanic(event.mechanic);
   const participant = await withSteamUniqueness(async (tx) => {
+    // Shared like a play: award fixing waits for a join in flight at ends_at, so the new participant is ranked.
+    await lockEventFixShared(tx, event.id);
     await lockParticipant(tx, event.id, userId);
     if (await findParticipant(tx, event.id, userId)) throw new EventError(409, "Вы уже участвуете");
     const { dbNow } = await dbClock(tx);

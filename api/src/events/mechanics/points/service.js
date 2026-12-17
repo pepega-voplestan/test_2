@@ -25,6 +25,7 @@ export function publicView(event) {
     allowance: config.allowance,
     milestones: milestones(config).map((r) => ({ min_points: r.min_points, ...entry(r) })),
     top_rewards: topRewards(config).map((r) => ({ top_rank: r.top_rank, ...entry(r) })),
+    top_list_size: config.top_list_size ?? 0,
     currency: EVENT_CURRENCY,
   };
 }

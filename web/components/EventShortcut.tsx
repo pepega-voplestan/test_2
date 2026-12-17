@@ -1,6 +1,5 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
-import { navigateTo } from '../hooks/useRoute';
 
 // Hardcoded for the winter event; a server-driven shortcut can come later.
 const EVENT_PATH = '/winter-sale-2026';
@@ -26,8 +25,8 @@ const EventShortcut: React.FC = () => {
   if (!user || Date.now() >= SHOW_UNTIL) return null;
   return (
     <a
+      // A plain link on purpose: App's global link handler does the in-app navigation and leaves modified clicks to the browser.
       href={EVENT_PATH}
-      onClick={(e) => { e.preventDefault(); navigateTo(EVENT_PATH); }}
       title={EVENT_TITLE}
       aria-label={EVENT_TITLE}
       className="p-2 inline-flex transition-transform [@media(hover:hover)]:hover:scale-110"

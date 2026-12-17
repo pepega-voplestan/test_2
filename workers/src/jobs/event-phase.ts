@@ -49,12 +49,18 @@ export async function fixAwards(prisma: PrismaClient, eventId: string): Promise<
 
 export async function runEventPhase(prisma: PrismaClient, now: Date = new Date()) {
   const toFix = await prisma.event.findMany({ where: { starts_at: { not: null }, awards_fixed_at: null, ends_at: { lte: now } }, select: { id: true } });
-  const result = { fixed: 0 };
+  const result = { fixed: 0, failed: 0 };
+  // One event that fails must not hold back the others; it is retried next minute.
   for (const { id } of toFix) {
-    const n = await fixAwards(prisma, id);
-    if (n != null) {
-      result.fixed++;
-      console.log(`[event-phase] Fixed ${n} award(s) for event ${id}`);
+    try {
+      const n = await fixAwards(prisma, id);
+      if (n != null) {
+        result.fixed++;
+        console.log(`[event-phase] Fixed ${n} award(s) for event ${id}`);
+      }
+    } catch (err) {
+      result.failed++;
+      console.error(`[event-phase] Fixing awards failed for event ${id}:`, err);
     }
   }
   return result;
