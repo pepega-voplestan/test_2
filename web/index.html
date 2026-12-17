@@ -201,6 +201,11 @@
         left: 0;
         width: 100%;
         height: auto;
+        /* The clip is 4:3: on a wide window full width is taller than the screen, so cap it and crop
+           mostly sky, keeping the tree and snowman in view. Narrower windows show the whole clip. */
+        max-height: calc(100vh - 52px);
+        object-fit: cover;
+        object-position: center 70%;
         z-index: -1;
         pointer-events: none;
         will-change: transform;

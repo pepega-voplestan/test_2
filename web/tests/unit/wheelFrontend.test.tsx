@@ -121,4 +121,18 @@ describe('WheelFrontend', () => {
     expect(screen.queryByText('Лучшие участники')).toBeNull();
     expect(screen.queryByText('Пока никто не крутил колесо')).toBeNull();
   });
+
+  it('the «Вы не можете участвовать» notice shows only while active, not to a winner choosing a game', () => {
+    const ineligible = (phase: 'active' | 'claiming') => {
+      const event = makeEvent({ phase });
+      event.state!.eligibility = { eligible: false, reasons: ['Недостаточно воплей для участия'] };
+      return event;
+    };
+    render(<WheelFrontend event={ineligible('active')} />);
+    expect(screen.getByText('Вы не можете участвовать')).toBeTruthy();
+    cleanup();
+
+    render(<WheelFrontend event={ineligible('claiming')} />);
+    expect(screen.queryByText('Вы не можете участвовать')).toBeNull();
+  });
 });

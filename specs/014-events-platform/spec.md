@@ -215,7 +215,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 **Eligibility**
 
 - **FR-015**: Eligibility MUST be configurable per event with these optional conditions: registered strictly before a given moment; at least N non-deleted shouts. Not being banned MUST always be required. Events MUST NOT read the user's profile links.
-- **FR-016**: Eligibility MUST be checked on join, on every play, and on every page load, and an ineligible user MUST see which conditions they do not meet. When awards are fixed and on every game choice, only bans MUST be re-checked, so the ranking shown during the event is the ranking awards follow and a won award cannot be lost to a later shout deletion.
+- **FR-016**: Eligibility MUST be checked on join, on every play, and on every page load, and while the event is active an ineligible user MUST see which conditions they do not meet. When awards are fixed and on every game choice, only bans MUST be re-checked, so the ranking shown during the event is the ranking awards follow and a won award cannot be lost to a later shout deletion.
 
 **Participation**
 

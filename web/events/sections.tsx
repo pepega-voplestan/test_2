@@ -51,8 +51,9 @@ export const EventHeader: React.FC<{ state: EventPageState }> = ({ state }) => (
   </div>
 );
 
+/** Only while active: afterwards the conditions decide nothing, and a winner may still choose a game (FR-016). */
 export const EligibilityNotice: React.FC<{ state: EventPageState }> = ({ state }) => {
-  if (state.eligibility.eligible) return null;
+  if (state.eligibility.eligible || state.event.phase !== 'active') return null;
   return (
     <div className={card} role="alert">
       <div className="text-th-text font-semibold mb-2">Вы не можете участвовать</div>
