@@ -66,7 +66,8 @@ export const EligibilityNotice: React.FC<{ state: EventPageState }> = ({ state }
   );
 };
 
-const STEAM_PLACEHOLDER = 'https://steamcommunity.com/profiles/7656119…';
+// The server also accepts the id/ form, a bare nickname and a bare SteamID64.
+const STEAM_PLACEHOLDER = 'steamcommunity.com/id/ваш-ник или просто ник';
 
 /** One Steam profile link field; errors are shown inline like the profile socials. */
 const SteamLinkForm: React.FC<{ label: string; cta: string; initial?: string; onSave: (url: string) => Promise<void>; onCancel?: () => void }> = ({

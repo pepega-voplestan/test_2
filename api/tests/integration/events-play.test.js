@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import crypto from "crypto";
 import { cleanDb, disconnectDb, authenticatedAgent, request, getTestPrisma } from "../helpers.js";
 import { createUser, createEvent, createParticipant, setPoints, nextSteamId, steamProfileUrl } from "../fixtures/index.js";
 import { SYSTEM_USER_ID } from "../../src/helpers/system-user.js";
 import { clearEventCache } from "../../src/events/event-service.js";
+import { STEAM_NOT_FOUND, STEAM_UNAVAILABLE } from "../../src/events/steam-profile.js";
 
 const key = () => crypto.randomUUID();
 const prisma = () => getTestPrisma();
@@ -60,12 +61,12 @@ describe("Events: play (US1)", () => {
     expect(res.body.error).toBe("Сначала укажите профиль Steam");
   });
 
-  it("join refuses a vanity /id/ link, a short id, a non-Steam link and an empty one", async () => {
+  it("join refuses a short id, a nickname with bad characters, a non-Steam link and an empty one", async () => {
     const event = await createEvent();
     const { agent } = await player();
     const cases = [
-      ["https://steamcommunity.com/id/someone", /steamcommunity\.com\/profiles/],
-      ["https://steamcommunity.com/profiles/123", /steamcommunity\.com\/profiles/],
+      ["https://steamcommunity.com/profiles/123", /SteamID64/],
+      ["https://steamcommunity.com/id/no.dots.here", /SteamID64/],
       ["https://example.com/profiles/76561198000000001", /^Неверная ссылка для Steam$/],
       ["", /^Укажите ссылку на профиль Steam$/],
     ];
@@ -76,6 +77,49 @@ describe("Events: play (US1)", () => {
       expect(res.body.field).toBe("steam_url");
     }
     expect(await prisma().eventParticipant.count()).toBe(0);
+  });
+
+  describe("Steam nicknames", () => {
+    const ID = "76561198000000077";
+    const xml = (body) => new Response(`<?xml version="1.0"?><profile>${body}</profile>`, { status: 200 });
+    let fetchSpy;
+    beforeEach(() => {
+      fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => xml(`<steamID64>${ID}</steamID64><steamID><![CDATA[Nick]]></steamID>`));
+    });
+    afterEach(() => fetchSpy.mockRestore());
+
+    it("an id/ link, a bare nickname and a bare SteamID64 all join, stored as the SteamID64", async () => {
+      for (const steam_url of ["https://steamcommunity.com/id/someone/", "someone", ID]) {
+        const event = await createEvent();
+        const { agent } = await player();
+        const res = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url });
+        expect(res.status).toBe(201);
+        expect(res.body.me.steam_url).toBe(`https://steamcommunity.com/profiles/${ID}`);
+      }
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[0][0]).toBe("https://steamcommunity.com/id/someone/?xml=1");
+    });
+
+    it("a nickname of a profile already in the event is the same Steam account: 409", async () => {
+      const event = await createEvent();
+      expect((await (await player()).agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: ID })).status).toBe(201);
+      const res = await (await player()).agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "someone" });
+      expect(res.status).toBe(409);
+    });
+
+    it("an unknown nickname is 400, an unreachable Steam is 502; nothing is stored", async () => {
+      const event = await createEvent();
+      const { agent } = await player();
+      fetchSpy.mockResolvedValueOnce(xml("<error><![CDATA[The specified profile could not be found.]]></error>"));
+      let res = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "nobody-here" });
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ error: STEAM_NOT_FOUND, field: "steam_url" });
+      fetchSpy.mockRejectedValueOnce(new Error("timeout"));
+      res = await agent.post(`/api/v1/events/${event.slug}/join`).send({ steam_url: "someone" });
+      expect(res.status).toBe(502);
+      expect(res.body.error).toBe(STEAM_UNAVAILABLE);
+      expect(await prisma().eventParticipant.count()).toBe(0);
+    });
   });
 
   it("join twice is 409; a Steam profile already in the event is 409 for someone else", async () => {

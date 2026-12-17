@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import type { FrontendProps } from '../../../frontends';
 import WheelSpinner, { type WheelHandle } from './WheelSpinner';
 import WinterBackdrop from './WinterBackdrop';
+import WheelOdds from './WheelOdds';
 import { WinterHeader, WinterProgress, WinterTopList } from './winterSections';
 import { AwardsSection, EligibilityNotice, errorText, SafetyNote, SteamProfileSection } from '../../../sections';
 import { canPlay, PlayStatus } from '../sections';
@@ -62,6 +63,7 @@ const WheelFrontend: React.FC<FrontendProps> = ({ event }) => {
           </div>
         )}
         <PlayStatus event={event} />
+        <WheelOdds outcomes={state.event.view.outcomes} />
       </div>
       <WinterProgress state={state} />
       <AwardsSection event={event} />

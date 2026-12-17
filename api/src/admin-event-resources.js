@@ -16,6 +16,7 @@ const READ_ONLY = { new: { isAccessible: false }, edit: { isAccessible: false },
 const HIDDEN = { isVisible: false };
 const dateMsk = (components) => ({ edit: components.DateMsk, show: components.DateMsk, list: components.DateMsk });
 const virtual = (position) => ({ type: "string", isVisible: { list: true, show: true, edit: false, filter: false }, position });
+const linkField = (components, position) => ({ ...virtual(position), components: { list: components.ExternalLink, show: components.ExternalLink } });
 
 const FRONTEND_LABELS = { "winter-wheel": "Зимнее колесо" };
 
@@ -89,8 +90,8 @@ export function eventResources(components) {
         // Labels come from EVENT_TRANSLATIONS: AdminJS v7 ignores `label` here.
         properties: {
           reward_label: virtual(1),
-          game_url: virtual(2),
-          steam_url: virtual(3),
+          game_url: linkField(components, 2),
+          steam_url: linkField(components, 3),
           status_label: virtual(4),
           status: { availableValues: awardStatusOptions() },
           reward: HIDDEN,
@@ -115,7 +116,7 @@ export function eventResources(components) {
         listProperties: ["event", "user", "steam_url", "steam_id", "joined_at"],
         showProperties: ["event", "user", "steam_url", "steam_id", "joined_at"],
         properties: {
-          steam_url: virtual(3),
+          steam_url: linkField(components, 3),
           joined_at: { components: dateMsk(components) },
         },
         actions: {

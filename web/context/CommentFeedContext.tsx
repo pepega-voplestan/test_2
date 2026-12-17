@@ -13,6 +13,7 @@ import type { Comment, CommentQuote, ShoutSummary } from '../types';
 import { useAuth } from './AuthContext';
 import { useIgnoredUsers } from './IgnoredUsersContext';
 import { useSSE } from '../hooks/useSSE';
+import { useRoute } from '../hooks/useRoute';
 import { hasAttachment, previewText } from '../utils/commentFeedPreview';
 
 /** Newest N comments, no pagination. Also the hydrate page size. */
@@ -223,6 +224,17 @@ export function CommentFeedProvider({ children }: { children: ReactNode }) {
     window.addEventListener('popstate', closeOverlay);
     return () => window.removeEventListener('popstate', closeOverlay);
   }, []);
+
+  // The event page wants the whole width: opening it hides the panel without changing the saved
+  // choice, and leaving it brings that choice back (not on mobile, where the panel is an overlay
+  // that navigation always closes). The header button still opens it on the event page.
+  const onEventPage = useRoute().page === 'event';
+  const wasOnEventPageRef = useRef(false);
+  useEffect(() => {
+    if (onEventPage) setPanelWanted(false);
+    else if (wasOnEventPageRef.current && !isCommentFeedMobileLayout()) setPanelWanted(readPersistedPanelOpen());
+    wasOnEventPageRef.current = onEventPage;
+  }, [onEventPage]);
 
   const togglePanel = useCallback(() => {
     setPanelOpen(!panelOpenRef.current);

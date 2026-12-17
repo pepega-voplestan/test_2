@@ -17,9 +17,9 @@
 ### Steam profile link (join and change)
 
 The same validation for the user's join and change and the admin's «Сменить профиль Steam»:
-1. The profile editor's Steam checks (`validateSocialUrl("steam", …)`, `normalizeSocialUrl`).
-2. The path must match `^/profiles/(7656119\d{10})/?$`; the capture is `steam_id`.
-3. A `/id/<name>` link: `400 { error: "Нужна ссылка вида steamcommunity.com/profiles/7656119… — её видно в адресной строке, если в настройках Steam скрыт пользовательский адрес, или на steamid.io", field: "steam_url" }`.
+1. A bare steamID64 (`7656119` + 10 digits) is the `steam_id`; a bare nickname (`[A-Za-z0-9_-]{2,32}`) is a `vanity`.
+2. Anything else goes through the profile editor's Steam checks (`validateSocialUrl("steam", …)`, `normalizeSocialUrl`); a `/profiles/<steamID64>` path gives the `steam_id`, an `/id/<nickname>` path the `vanity`. Otherwise `400 { error: "Вставьте ссылку на профиль Steam, ник из неё (steamcommunity.com/id/ник) или SteamID64 (7656119…)", field: "steam_url" }`.
+3. A `vanity` is resolved before the transaction from `https://steamcommunity.com/id/<vanity>/?xml=1` (`<steamID64>`; 5 s timeout, no API key). Unknown nickname: `400 { error: "Профиль Steam с таким ником не найден — проверьте ссылку", field: "steam_url" }`; Steam unreachable: `502 { error: "Steam не ответил. Попробуйте ещё раз или вставьте ссылку вида steamcommunity.com/profiles/7656119…", field: "steam_url" }`.
 4. A `steam_id` already in the event (P2002): `409 { error: "Этот профиль Steam уже участвует" }`.
 
 ### GET /events/:slug

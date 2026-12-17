@@ -42,7 +42,7 @@ web/
 │   ├── sections.tsx            # Shell sections: header + phase label, eligibility, SteamProfileSection (join form / link), countdown (`useTick`), awards (cap, chosen game link, «Выбор игры закрыт» when delivering), safety note
 │   ├── EventNotFound.tsx       # «Не найдено»
 │   └── mechanics/              # index.ts `mechanicPages` (mechanic → plain page)
-│       └── points/             # PointsPage («Сделать ход»), sections.tsx (progress, play status, top list, `canPlay`), wheel/ (WheelFrontend, WheelSpinner — SVG, imperative ref —, slices.ts geometry/landing rotation, WinterBackdrop, winterSections)
+│       └── points/             # PointsPage («Сделать ход»), sections.tsx (progress, play status, top list, `canPlay`), wheel/ (WheelFrontend, WheelSpinner — SVG, imperative ref; one label size along the radius, rests with the pointer mid first slice, gold badges outside the rim for jackpots too thin for a label —, slices.ts geometry/landing rotation/`spreadAngles`, WheelOdds — outcome chances row —, palette.ts `sliceColor`, WinterBackdrop — 16:9 `winter-bg-wide-*` clip + poster on landscape screens (2560 above 1920 px wide), the 4:3 `winter-bg.*` on portrait (`winter-backdrop-tall`); `index.html` `.winter-backdrop` shows the whole clip with `--clip-ratio`, fading its sides only when the window is wider —, winterSections)
 ├── utils/
 │   ├── plural.ts               # Russian declension helpers
 │   ├── commentFeedPreview.ts   # previewText / hasAttachment for comments feed
@@ -101,7 +101,7 @@ web/
   - **Shout tags**: a row under a `spoiler` shout is always blurred; `nsfw` / `politics` rows are blurred unless `prefs.showNsfw` / `prefs.showPolitics`. Blur covers the shout quote, reply quote, body and media icons — not the avatar, nick or @mentions. First click on a blurred row reveals it (per comment id, in memory), the second navigates.
   - **Clicks**: shout quote → `/shout/:id`; reply line → `/shout/:id?comment=:replyToId`; body / its media icon → `/shout/:id?comment=:id`; avatar, nick, @mention → `/profile/:id`. Navigating closes the panel on mobile only; a revealing click never closes it.
   - **Follow newest**: while at the top the list auto-scrolls to new comments. Scrolling away shows «К новым ↑»; it disappears (and following resumes) on click, at `scrollTop ≤ 48px`, or when scrolling up reaches a row no more than 5s older than the newest comment.
-  - **Persistence**: buffer and reveals are in-memory. The desktop open/closed preference lives in `localStorage` (`commentFeedPanelOpen`) and survives refresh and sign-out/sign-in; the panel is only rendered for a signed-in user (never during auth loading). The mobile overlay always starts closed and never reads or writes that key.
+  - **Persistence**: buffer and reveals are in-memory. The desktop open/closed preference lives in `localStorage` (`commentFeedPanelOpen`) and survives refresh and sign-out/sign-in; the panel is only rendered for a signed-in user (never during auth loading). The mobile overlay always starts closed and never reads or writes that key. The event page (`useRoute` page `event`) hides the panel without changing the saved choice; leaving it restores that choice (not on mobile).
 - **Inline editing (shout/comment)**: edit button appears for the author within 60s of creation, with a live countdown. Uses `MentionInput` with `populate()` to pre-fill existing content. Saves via `PUT /shouts/:id` or `PUT /comments/:id`; result broadcast via `edit_shout`/`edit_comment` SSE to all clients.
 
 ## Mobile & iOS — Known Issues and Rules

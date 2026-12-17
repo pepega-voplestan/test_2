@@ -13,6 +13,7 @@ import { awardDto } from "../events/rewards.js";
 import { mechanics } from "../events/mechanics/index.js";
 import * as participation from "../events/participation-service.js";
 import * as awards from "../events/award-service.js";
+import { resolveSteamProfile } from "../events/steam-profile.js";
 
 const router = Router();
 
@@ -21,13 +22,13 @@ router.get("/events/:slug", requireAuth, requireEventPhase(), handle(async (req,
 }));
 
 router.post("/events/:slug/join", requireAuth, requireEventPhase("active"), handle(async (req, res) => {
-  const steam = parseBody(steamProfileBodySchema, req.body);
+  const steam = await resolveSteamProfile(parseBody(steamProfileBodySchema, req.body));
   const result = await participation.join(req.session.user.id, req.event, steam);
   res.status(201).json({ ...result, server_now: serverNow() });
 }));
 
 router.put("/events/:slug/steam-profile", requireAuth, requireEventPhase("active"), handle(async (req, res) => {
-  const steam = parseBody(steamProfileBodySchema, req.body);
+  const steam = await resolveSteamProfile(parseBody(steamProfileBodySchema, req.body));
   const result = await participation.changeSteamProfile(req.session.user.id, req.event, steam);
   res.json({ ...result, server_now: serverNow() });
 }));

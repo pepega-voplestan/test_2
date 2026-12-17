@@ -12,6 +12,7 @@ import { dbClock } from "./events/locks.js";
 import { deliver, reject, forfeit, changeSteamProfile } from "./events/award-service.js";
 import { rewardLabel } from "./events/rewards.js";
 import { steamProfileUrl } from "./events/participation-service.js";
+import { resolveSteamProfile } from "./events/steam-profile.js";
 import { frontendMismatch } from "./events/frontends.js";
 import {
   eventSlugSchema, eventFrontendSchema, eventEligibilitySchema,
@@ -342,7 +343,10 @@ export function awardActions(components) {
         if (request.method !== "post") return { form: "changeSteamProfile" };
         const parsed = steamProfileBodySchema.safeParse({ steam_url: request.payload?.steam_url ?? "" }, RU);
         if (!parsed.success) throw new AdminFormError({ steam_url: parsed.error.issues[0].message });
-        await changeSteamProfile(awardId(context), parsed.data);
+        const steam = await resolveSteamProfile(parsed.data).catch((err) => {
+          throw err instanceof EventError ? new AdminFormError({ steam_url: err.message }) : err;
+        });
+        await changeSteamProfile(awardId(context), steam);
         return { notice: { message: "Профиль Steam участника изменён", type: "success" }, done: true };
       }),
     },

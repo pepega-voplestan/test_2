@@ -25,7 +25,7 @@ Context: a small blog, one admin, rare events. The feature keeps what protects p
 
 The current answers to every question raised so far. How they were reached is in the review files and the git history.
 
-- **Joining**: explicit, during the active phase only, by submitting the link to one's Steam profile (`steamcommunity.com/profiles/<steamID64>`). One Steam account per event.
+- **Joining**: explicit, during the active phase only, by submitting one's Steam profile: a `profiles/<steamID64>` or `id/<name>` link, a bare nickname or a bare steamID64. A nickname is resolved to its steamID64 on Steam. One Steam account per event.
 - **Address**: `/events/:slug` and `/:slug`. No header entry; promotion is added per event later.
 - **Visibility**: draft and hidden events, and unknown paths, show «Не найдено». After «Выбрать игру до» the page stays visible, read-only, until every award is delivered or annulled; then the event is hidden. Guests get the login prompt at any such path.
 - **Phases**: draft until `starts_at` → active → claiming until `claim_ends_at` («Выбрать игру до») → delivering (read-only, while any award is open) → hidden. No status, no publish step, no cancel: an event goes live at `starts_at` by itself, and is stopped early by moving `ends_at` to now.
@@ -150,7 +150,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 1. **Given** a logged-out visitor, **When** they open an event path or call any event endpoint, **Then** the page requires login and every request is refused.
 2. **Given** a logged-in user who fails any condition (registered at or after the cutoff, too few non-deleted shouts, banned), **When** they open the page, **Then** they see in Russian which conditions they do not meet and cannot join or play.
 3. **Given** a participant, **When** they play, **Then** eligibility is re-checked and a failing participant is refused; **When** they choose a game for an award, **Then** only a ban refuses them.
-4. **Given** a link of the form `steamcommunity.com/id/<name>`, **When** submitted, **Then** it is refused with a hint on where to find the `profiles/7656119…` link.
+4. **Given** a link of the form `steamcommunity.com/id/<name>` or just the nickname, **When** submitted, **Then** it is resolved to the steamID64 on Steam and the user joins; an unknown nickname is refused with a hint, and when Steam does not answer the user is asked to retry or paste the `profiles/7656119…` link.
 5. **Given** a Steam account already used by another participant of the event, **When** a second account joins or changes its link to it, **Then** it is refused with «Этот профиль Steam уже участвует».
 6. **Given** a request to play outside the active phase, **When** it arrives, even one that started just before the end, **Then** it is refused and nothing is recorded.
 
@@ -255,7 +255,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
 **Steam protection**
 
 - **FR-041**: The Steam profile MUST be entered on the event page when joining, and gifts MUST go only to the participant's current profile. The participant MAY change it during the active phase; afterwards only the admin can.
-- **FR-042**: Only `steamcommunity.com/profiles/<steamID64>` links MUST be accepted, after the profile editor's Steam link checks. A `/id/<name>` link MUST be refused with a hint. One steamID64 MUST be held by at most one participant per event, enforced by the database.
+- **FR-042**: A `steamcommunity.com/profiles/<steamID64>` or `/id/<name>` link (after the profile editor's Steam link checks), a bare steamID64 or a bare nickname MUST be accepted. A nickname MUST be resolved to its steamID64 from Steam's public profile, outside any transaction; only the steamID64 is stored. An unknown nickname MUST be refused (400) and an unreachable Steam reported (502). One steamID64 MUST be held by at most one participant per event, enforced by the database, so a nickname and a number of the same account count as one.
 - **FR-043**: Users' network addresses MUST NOT be stored.
 
 **Admin**
@@ -284,7 +284,7 @@ Only genuine members who meet the event's conditions can take part, and an outco
   - rewards: 300 → game up to 5 €; 500 → up to 15 €; 1100 → up to 30 €; place 1 → up to 100 €
   - top list 10
   - eligibility: «Зарегистрирован до» switched on with no value, at least 1 shout
-- **FR-058**: The wheel front end MUST draw slices in proportion to the weights, so jackpots are visibly thin. The spin MUST start on press and settle on the server's result. The page MUST state «мы никогда не просим пароль или оплату». It does not name a gifting profile: gifts come from the admin's own account, which is not stored.
+- **FR-058**: The wheel front end MUST draw slices in proportion to the weights, so jackpots are visibly thin; labels share one size and a jackpot too thin for its label gets a gold badge outside the rim, and a row under the wheel lists every outcome with its chance. The spin MUST start on press and settle on the server's result. The page MUST state «мы никогда не просим пароль или оплату». It does not name a gifting profile: gifts come from the admin's own account, which is not stored.
 
 *(Removed, numbers not reused: FR-019, FR-020, FR-031, FR-034, FR-048, FR-049, FR-052, FR-053.)*
 

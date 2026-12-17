@@ -20,6 +20,7 @@ const Components = {
   EventQueue: componentLoader.add("EventQueue", join(__dirname, "admin-event-queue")),
   EventReasonForm: componentLoader.add("EventReasonForm", join(__dirname, "admin-event-reason")),
   DateMsk: componentLoader.add("DateMsk", join(__dirname, "admin-date-msk")),
+  ExternalLink: componentLoader.add("ExternalLink", join(__dirname, "admin-external-link")),
 };
 
 let _dashRedis = null;

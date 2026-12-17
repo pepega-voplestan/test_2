@@ -90,6 +90,14 @@ describe("events admin resources", () => {
     for (const f of ["starts_at", "ends_at", "claim_ends_at"]) expect(properties[f].components).toEqual({ edit: "DateMsk", show: "DateMsk", list: "DateMsk" });
   });
 
+  it("Steam profile and game links open as links in the Award and Participant lists and pages", () => {
+    const link = { list: "ExternalLink", show: "ExternalLink" };
+    const award = resource("EventAward").options.properties;
+    expect(award.steam_url.components).toEqual(link);
+    expect(award.game_url.components).toEqual(link);
+    expect(resource("EventParticipant").options.properties.steam_url.components).toEqual(link);
+  });
+
   it("the create form offers the mechanic straight from the enum", () => {
     const { editProperties, properties } = resource("Event").options;
     expect(editProperties).toContain("mechanic");

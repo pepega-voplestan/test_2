@@ -1,4 +1,4 @@
-import { computeSlices, landingRotation, sliceAtPointer } from '../../events/mechanics/points/wheel/slices';
+import { computeSlices, landingRotation, sliceAtPointer, spreadAngles } from '../../events/mechanics/points/wheel/slices';
 
 describe('wheel slices', () => {
   it('slice sizes are proportional to the weights', () => {
@@ -23,5 +23,16 @@ describe('wheel slices', () => {
         expect(sliceAtPointer(slices, r)).toBe(i);
       }
     }
+  });
+
+  it('spreadAngles keeps far markers where they are and fans out close ones around their mean', () => {
+    expect(spreadAngles([10, 100], 8)).toEqual([10, 100]);
+    const [a, b] = spreadAngles([358, 359.6], 8);
+    expect(b - a).toBeCloseTo(8);
+    expect((a + b) / 2).toBeCloseTo(358.8);
+    // A fanned-out pair that now reaches a third marker absorbs it.
+    const three = spreadAngles([350, 358, 359.6], 8);
+    expect(three[1] - three[0]).toBeCloseTo(8);
+    expect(three[2] - three[1]).toBeCloseTo(8);
   });
 });

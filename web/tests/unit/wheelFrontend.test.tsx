@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import WheelFrontend from '../../events/mechanics/points/wheel/WheelFrontend';
 import { computeSlices, sliceAtPointer } from '../../events/mechanics/points/wheel/slices';
 import type { UseEvent } from '../../events/useEvent';
@@ -134,5 +134,25 @@ describe('WheelFrontend', () => {
 
     render(<WheelFrontend event={ineligible('claiming')} />);
     expect(screen.queryByText('Вы не можете участвовать')).toBeNull();
+  });
+
+  it('the seeded wheel: one label size, +60 labelled, gold badges for the thin jackpots, and an odds row', () => {
+    const seeded = [
+      ...[[3, 291], [5, 250], [10, 180], [15, 120], [20, 80], [30, 50], [60, 20]].map(([points, weight]) => ({ label: `+${points}`, points, weight, jackpot: false })),
+      { label: 'Джекпот', points: 300, weight: 7, jackpot: true },
+      { label: 'Суперджекпот', points: 600, weight: 2, jackpot: true },
+    ];
+    const event = makeEvent();
+    event.state!.event.view.outcomes = seeded;
+    const { container } = render(<WheelFrontend event={event} />);
+    const labels = [...container.querySelectorAll('svg g > g > path + text')];
+    expect(labels.map((t) => t.textContent)).toEqual(['+3', '+5', '+10', '+15', '+20', '+30', '+60']);
+    expect(new Set(labels.map((t) => t.getAttribute('font-size')))).toEqual(new Set(['12']));
+    const badges = screen.getAllByTestId('jackpot-badge');
+    expect(badges.map((b) => b.textContent)).toEqual(['300', '600']);
+    const odds = within(screen.getByRole('list', { name: 'Шансы' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(odds[0]).toBe('+329\u00a0%');
+    expect(odds[7]).toBe('★ Джекпот +3000,7\u00a0%');
+    expect(odds[8]).toBe('★ Суперджекпот +6000,2\u00a0%');
   });
 });
