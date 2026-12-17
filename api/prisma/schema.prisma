@@ -24,13 +24,17 @@ model User {
   shoutLikes            ShoutLike[]
   comments              Comment[]
   commentLikes          CommentLike[]
-  receivedNotifications Notification[] @relation("ReceivedNotifications")
-  sentNotifications     Notification[] @relation("SentNotifications")
-  ignoredByMe           IgnoredUser[]  @relation("IgnoredByUser")
-  ignoredByOthers       IgnoredUser[]  @relation("IgnoredTarget")
+  receivedNotifications Notification[]     @relation("ReceivedNotifications")
+  sentNotifications     Notification[]     @relation("SentNotifications")
+  ignoredByMe           IgnoredUser[]      @relation("IgnoredByUser")
+  ignoredByOthers       IgnoredUser[]      @relation("IgnoredTarget")
   socials               Social[]
   gifFavorites          GifFavorite[]
   userGifs              UserGif[]
+  eventParticipants     EventParticipant[]
+  eventAwards           EventAward[]
+  eventPointsScores     EventPointsScore[]
+  eventPointsSpins      EventPointsSpin[]
 
   @@index([username(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_users_username_trgm")
   @@map("users")
@@ -304,6 +308,9 @@ model Notification {
   type       String // 'mention'; future: 'shout_like', 'comment_like'
   shout_id   String?
   comment_id String?
+  /// Type-specific data. The event_award_* types (feature 014) store { event_award_id },
+  /// plus the reason as sent for rejected/forfeited.
+  payload    Json?
   is_read    Int      @default(0)
   created_at DateTime @default(now())
 
@@ -314,4 +321,128 @@ model Notification {
 
   @@index([user_id, is_read, created_at], name: "idx_notifications_user_unread")
   @@map("notifications")
+}
+
+/**
+ * ───────────── Events platform (feature 014) ─────────────
+ * Shell tables (events, participants, awards) hold no mechanic data; a mechanic's own
+ * tables are event_<mechanic>_*. Every jsonb column is written only through its Zod
+ * schema. Nothing here is ever hard-deleted.
+ */
+
+enum EventMechanic {
+  points
+
+  @@map("event_mechanic")
+}
+
+enum EventAwardStatus {
+  pending_choice
+  chosen
+  rejected
+  delivered
+  forfeited
+
+  @@map("event_award_status")
+}
+
+model Event {
+  id              String        @id @default(uuid())
+  slug            String        @unique
+  title           String
+  description     String        @default("")
+  mechanic        EventMechanic
+  frontend        String? // null → the mechanic's default page; otherwise a FRONTENDS key of this mechanic
+  starts_at       DateTime? // null or in the future → draft
+  ends_at         DateTime?
+  claim_ends_at   DateTime? // «Выбрать игру до»
+  game_config     Json          @default("{}") // the mechanic's rules, rewards included; frozen at the start
+  eligibility     Json          @default("{}")
+  awards_fixed_at DateTime?
+  created_at      DateTime      @default(now())
+  updated_at      DateTime      @default(now()) @updatedAt
+
+  participants EventParticipant[]
+  awards       EventAward[]
+  pointsScores EventPointsScore[]
+  pointsSpins  EventPointsSpin[]
+
+  @@map("events")
+}
+
+model EventParticipant {
+  id        String   @id @default(uuid())
+  event_id  String
+  user_id   String
+  steam_id  String // steamID64 from the profiles/ link; the gift goes here
+  joined_at DateTime @default(now())
+
+  event       Event             @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User              @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  awards      EventAward[]
+  pointsScore EventPointsScore?
+  pointsSpins EventPointsSpin[]
+
+  @@unique([event_id, user_id])
+  @@unique([event_id, steam_id])
+  @@map("event_participants")
+}
+
+model EventAward {
+  id           String           @id @default(uuid())
+  event_id     String
+  user_id      String
+  reward       Json // copy of the reward entry at fixing
+  status       EventAwardStatus
+  choice       Json?
+  reason       String?
+  delivered_at DateTime?
+  created_at   DateTime         @default(now())
+  updated_at   DateTime         @default(now()) @updatedAt
+
+  event       Event            @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  participant EventParticipant @relation(fields: [event_id, user_id], references: [event_id, user_id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([event_id, user_id])
+  @@index([event_id, status])
+  @@map("event_awards")
+}
+
+/// Points mechanic: one row per participant, created at join. A single-column id because
+/// the AdminJS Prisma adapter cannot address a composite key.
+model EventPointsScore {
+  id                String    @id @default(uuid())
+  event_id          String
+  user_id           String
+  points            Int       @default(0)
+  reached_points_at DateTime?
+
+  event       Event            @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  participant EventParticipant @relation(fields: [event_id, user_id], references: [event_id, user_id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([event_id, user_id])
+  @@index([event_id, points(sort: Desc), reached_points_at])
+  @@map("event_points_scores")
+}
+
+/// Points mechanic: one row per play, append-only.
+model EventPointsSpin {
+  id              String   @id @default(uuid())
+  event_id        String
+  user_id         String
+  idempotency_key String
+  period_key      DateTime @db.Date // the play's Moscow calendar day
+  outcome_index   Int
+  points          Int
+  created_at      DateTime
+
+  event       Event            @relation(fields: [event_id], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  participant EventParticipant @relation(fields: [event_id, user_id], references: [event_id, user_id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([event_id, user_id, idempotency_key])
+  @@index([event_id, user_id, period_key])
+  @@map("event_points_spins")
 }

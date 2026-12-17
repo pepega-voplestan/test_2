@@ -48,3 +48,9 @@ export const IMAGE_FORMS: PluralForms = {
   few: 'изображения',
   many: 'изображений',
 };
+
+/* ---------- Events platform (feature 014) ---------- */
+
+export const POINT_FORMS: PluralForms = { one: 'очко', few: 'очка', many: 'очков' };
+
+export const ATTEMPT_FORMS: PluralForms = { one: 'попытка', few: 'попытки', many: 'попыток' };

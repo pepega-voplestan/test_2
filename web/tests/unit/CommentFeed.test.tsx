@@ -16,6 +16,7 @@ const mockUseAuth = vi.fn();
 const mockUseIgnoredUsers = vi.fn();
 const mockUseContentPreferences = vi.fn();
 const mockNavigateTo = vi.fn();
+let mockRoute: { page: string } = { page: 'feed' };
 let sseHandlers: Record<string, (data: Record<string, unknown>) => void> = {};
 
 vi.mock('../../context/AuthContext', () => ({
@@ -38,6 +39,7 @@ vi.mock('../../hooks/useSSE', () => ({
 
 vi.mock('../../hooks/useRoute', () => ({
   navigateTo: (...args: unknown[]) => mockNavigateTo(...args),
+  useRoute: () => mockRoute,
 }));
 
 function stubMatchMedia(mobile: boolean) {
@@ -217,6 +219,7 @@ beforeEach(() => {
   setPrefs();
   stubHydrate([]);
   mockNavigateTo.mockImplementation(firePopState);
+  mockRoute = { page: 'feed' };
 });
 
 describe('commentFeedPreview helpers', () => {
@@ -779,6 +782,25 @@ describe('CommentFeed — panel open persistence', () => {
     rerender(feedTree());
     expect(await screen.findByLabelText('Лента комментов')).toBeInTheDocument();
     expect(localStorage.getItem(COMMENT_FEED_PANEL_OPEN_KEY)).toBe('1');
+  });
+
+  it('the event page hides an open panel and leaving it brings the panel back; the saved choice stays', async () => {
+    localStorage.setItem(COMMENT_FEED_PANEL_OPEN_KEY, '1');
+    mockRoute = { page: 'event' };
+    const { rerender } = render(feedTree());
+    await waitFor(() => expect(screen.queryByLabelText('Лента комментов')).not.toBeInTheDocument());
+    expect(localStorage.getItem(COMMENT_FEED_PANEL_OPEN_KEY)).toBe('1');
+
+    mockRoute = { page: 'feed' };
+    rerender(feedTree());
+    expect(await screen.findByLabelText('Лента комментов')).toBeInTheDocument();
+  });
+
+  it('the header button still opens the panel on the event page', async () => {
+    mockRoute = { page: 'event' };
+    renderFeed(<Feed />);
+    fireEvent.click(screen.getByTitle('Показать ленту комментов'));
+    expect(await screen.findByLabelText('Лента комментов')).toBeInTheDocument();
   });
 
   it('starts closed on mobile and leaves the desktop preference alone', async () => {

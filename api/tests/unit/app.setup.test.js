@@ -22,6 +22,7 @@ vi.mock("../../src/admin.js", () => ({
   setupAdmin: vi.fn().mockResolvedValue({
     admin: { options: { rootPath: "/admin" } },
     adminRouter: (_req, _res, next) => next(),
+    adminAssets: (_req, _res, next) => next(),
   }),
 }));
 

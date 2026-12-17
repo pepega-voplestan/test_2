@@ -4,6 +4,7 @@
 import { vi } from "vitest";
 import supertest from "supertest";
 import { PrismaClient } from "@prisma/client";
+import { SYSTEM_USER_ID } from "../src/helpers/system-user.js";
 
 // Mock email module before any app imports
 vi.mock("../src/email.js", () => ({
@@ -83,6 +84,12 @@ const TABLES = [
   "poll",
   "ignoredUser",
   "notification",
+  // Events platform (feature 014): children first; every FK to users is RESTRICT.
+  "eventAward",
+  "eventPointsSpin",
+  "eventPointsScore",
+  "eventParticipant",
+  "event",
   "commentLike",
   "shoutLike",
   // Gallery join rows must go before `media` (FK is RESTRICT on delete) and
@@ -105,7 +112,9 @@ const TABLES = [
 export async function cleanDb() {
   const prisma = getTestPrisma();
   for (const table of TABLES) {
-    await prisma[table].deleteMany();
+    // The system account «Администрация» comes from a migration and must survive.
+    if (table === "user") await prisma.user.deleteMany({ where: { id: { not: SYSTEM_USER_ID } } });
+    else await prisma[table].deleteMany();
   }
 }
 

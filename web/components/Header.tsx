@@ -6,6 +6,7 @@ import { useScrollLock } from '../hooks/useScrollLock';
 import NotificationDropdown from './NotificationDropdown';
 import SearchDropdown from './SearchDropdown';
 import CommentFeedToggle from './CommentFeedToggle';
+import EventShortcut from './EventShortcut';
 
 const Header: React.FC = () => {
   const { user, openModal, logout } = useAuth();
@@ -43,8 +44,11 @@ const Header: React.FC = () => {
             {/* Search */}
             {user && <SearchDropdown onFocusChange={setSearchOpen} />}
 
-            {/* Live comments feed — immediately before the bell */}
+            {/* Live comments feed */}
             {user && <CommentFeedToggle />}
+
+            {/* Event shortcut — immediately before the bell */}
+            {user && <EventShortcut />}
 
             {/* Notifications */}
             {user && <NotificationDropdown />}

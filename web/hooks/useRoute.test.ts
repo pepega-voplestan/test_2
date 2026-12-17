@@ -42,7 +42,31 @@ describe("useRoute", () => {
     expect(result.current).toEqual({ page: "feed" });
   });
 
-  it("reacts to popstate events", () => {
+  it("parses event route by slug", () => {
+    history.replaceState(null, "", "/events/winter-sale-2026");
+    const { result } = renderHook(() => useRoute());
+    expect(result.current).toEqual({ page: "event", slug: "winter-sale-2026" });
+  });
+
+  it("parses a single-segment path as an event slug", () => {
+    history.replaceState(null, "", "/winter-sale-2026");
+    const { result } = renderHook(() => useRoute());
+    expect(result.current).toEqual({ page: "event", slug: "winter-sale-2026" });
+  });
+
+  it("does not treat a segment shorter than a slug as an event", () => {
+    history.replaceState(null, "", "/ab");
+    const { result } = renderHook(() => useRoute());
+    expect(result.current).toEqual({ page: "feed" });
+  });
+
+  it("does not treat a file-like single segment as a short path", () => {
+    history.replaceState(null, "", "/favicon.ico");
+    const { result } = renderHook(() => useRoute());
+    expect(result.current).toEqual({ page: "feed" });
+  });
+
+    it("reacts to popstate events", () => {
     history.replaceState(null, "", "/");
     const { result } = renderHook(() => useRoute());
     expect(result.current).toEqual({ page: "feed" });

@@ -28,7 +28,8 @@ TypeScript + BullMQ + Redis. Separate Docker container, connects to same Postgre
 workers/src/
 ├── index.ts        # Starts workers, scheduler, Bull Board on port 3001
 ├── db.ts, redis.ts, queues.ts, scheduler.ts
-├── helpers/        # reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts
+├── helpers/        # reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts, event-locks.ts, system-user.ts
+├── mechanics/      # points.ts — TS copy of the points mechanic's award calculation (parity via contracts/points-awards-cases.json)
 ├── scripts/
 │   └── preview-expiry.ts   # dry-run entry point for both retention sweeps
 └── jobs/
@@ -37,7 +38,8 @@ workers/src/
     ├── original-downgrade.ts
     ├── media-reclaim.ts
     ├── image-variant-expiry.ts
-    └── video-expiry.ts
+    ├── video-expiry.ts
+    └── event-phase.ts
 ```
 
 | Job | Schedule | Action |
@@ -48,6 +50,7 @@ workers/src/
 | `media-reclaim` | 03:00 UTC daily | Reclaim files for media no display surface can reach (currently: never-published uploads past `MEDIA_UNPUBLISHED_GRACE_DAYS`) |
 | `image-variant-expiry` | 04:00 UTC daily | Remove `1600.webp` for still images older than 7 days |
 | `video-expiry` | 04:30 UTC daily | Remove `original.mp4` older than 30 days |
+| `event-phase` | every minute | Per started event (feature 014), once `ends_at` has passed: fix the awards with the mechanic's calculation (`MECHANICS` map; points: top places first, then the highest reached `min_points` reward; banned users and the system account excluded), copying the reward onto each award as `pending_choice` with an `event_award_pending` notification (`payload: { event_award_id }`), then set `awards_fixed_at`. That is its only step: it never forfeits or changes an award afterwards, and nothing happens at `claim_ends_at` — open awards wait for the admin, and the event hides itself once all are final. `awards_fixed_at` makes reruns no-ops; holds the event's evfix lock exclusively. Events are fixed one by one, each in its own try/catch: a failing event is logged and retried next minute without holding back the others (`runEventPhase` returns `{ fixed, failed }`) |
 
 ### Original-quality downgrade sweep
 

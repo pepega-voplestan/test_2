@@ -50,3 +50,11 @@ export const mediaReclaimQueue = new Queue("media-reclaim", {
     backoff: { type: "exponential", delay: 30000 },
   },
 });
+
+// Events platform (feature 014). An every-minute job: a failed run is simply caught up by
+// the next tick, so no retries here — retrying would only duplicate a minute.
+export const eventPhaseQueue = new Queue("event-phase", {
+  connection: redisConnection,
+  defaultJobOptions: { removeOnComplete: 100, removeOnFail: 100 },
+});
+

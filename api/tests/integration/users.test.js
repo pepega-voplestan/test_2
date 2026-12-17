@@ -3,6 +3,7 @@ import supertest from "supertest";
 import { request, authenticatedAgent, cleanDb, disconnectDb, getTestPrisma, getApp } from "../helpers.js";
 import { createUser, createShout, createVerificationCode } from "../fixtures/index.js";
 import { sendVerificationEmail } from "../../src/email.js";
+import { SYSTEM_USER_ID } from "../../src/helpers/system-user.js";
 
 describe("Users routes", () => {
   beforeEach(async () => {
@@ -27,6 +28,19 @@ describe("Users routes", () => {
       const ids = res.body.users.map((u) => u.id);
       expect(ids).toContain(alice.id);
       expect(ids).toContain(bob.id);
+    });
+
+    it("excludes the system account", async () => {
+      await createUser({ username: "alice", email: "alice@test.local" });
+      const res = await (await request()).get("/api/v1/users/mentions");
+      expect(res.status).toBe(200);
+      expect(res.body.users.map((u) => u.id)).not.toContain(SYSTEM_USER_ID);
+    });
+
+    it("user search excludes the system account", async () => {
+      const res = await (await request()).get("/api/v1/search?type=users&q=" + encodeURIComponent("Администрация"));
+      expect(res.status).toBe(200);
+      expect(res.body.users.map((u) => u.id)).not.toContain(SYSTEM_USER_ID);
     });
 
     it("excludes banned users", async () => {

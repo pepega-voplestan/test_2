@@ -31,7 +31,36 @@ function formatRelativeTime(isoTimestamp: string): string {
   return new Date(isoTimestamp).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 }
 
+function eventNotificationText(n: Notification): string | null {
+  const e = n.event;
+  if (!e) return null;
+  const reason = e.reason ? `. Причина: ${e.reason}` : '';
+  switch (n.type) {
+    case 'event_award_pending':
+      return e.can_choose
+        ? `Вы выиграли «${e.reward_title}» в событии «${e.title}». Выберите игру`
+        : `Вы выиграли «${e.reward_title}» в событии «${e.title}», но выбрать игру уже нельзя`;
+    case 'event_award_rejected':
+      return `Выбор для «${e.reward_title}» отклонён${reason}. Выберите другую игру`;
+    case 'event_award_delivered':
+      return `Подарок «${e.reward_title}» отправлен в Steam`;
+    case 'event_award_forfeited':
+      return `Приз «${e.reward_title}» аннулирован${reason}`;
+    default:
+      return null;
+  }
+}
+
+/** null for an award of an event that is hidden now: the item is shown without a link. */
+function notificationHref(n: Notification): string | null {
+  if (n.event) return n.event.path;
+  if (!n.shoutId) return '/';
+  return n.commentId ? `/shout/${n.shoutId}?comment=${n.commentId}` : `/shout/${n.shoutId}`;
+}
+
 function notificationText(n: Notification): string {
+  const eventText = eventNotificationText(n);
+  if (eventText) return eventText;
   const name = n.actor.name;
   if (n.type === 'reply') return `${name} ответил на вашу запись`;
   if (n.commentId) return `${name} упомянул вас в комментарии`;
@@ -64,6 +93,7 @@ const NotificationItem: React.FC<NotificationItemProps> = ({ notification: n, on
 
   function handleClick(e: React.MouseEvent) {
     markAsRead(n.id);
+    if (!href) return;
     if (e.button === 1 || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
     // stopPropagation is required, not optional: App.tsx also has a global
@@ -71,29 +101,21 @@ const NotificationItem: React.FC<NotificationItemProps> = ({ notification: n, on
     // click and navigateTo() a second time, double-pushing history — Назад
     // would then need two clicks (the first just pops the duplicate entry).
     e.stopPropagation();
-    if (n.shoutId) {
-      const path = n.commentId
-        ? `/shout/${n.shoutId}?comment=${n.commentId}`
-        : `/shout/${n.shoutId}`;
-      navigateTo(path);
-    }
+    if (n.shoutId || n.event) navigateTo(href);
     onClose();
   }
 
-  const href = n.shoutId
-    ? n.commentId
-      ? `/shout/${n.shoutId}?comment=${n.commentId}`
-      : `/shout/${n.shoutId}`
-    : '/';
+  const href = notificationHref(n);
+  const Item = href ? 'a' : 'div';
 
   return (
-    <a
-      href={href}
+    <Item
+      {...(href ? { href } : {})}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onClick={handleClick}
       className={[
-        'flex items-start gap-3 px-4 py-3 cursor-pointer transition-colors duration-200 no-underline',
+        `flex items-start gap-3 px-4 py-3 transition-colors duration-200 no-underline ${href ? 'cursor-pointer' : ''}`,
         n.isRead
           ? 'bg-th-card hover:bg-th-inset'
           : 'bg-th-input hover:bg-th-elevated',
@@ -113,7 +135,7 @@ const NotificationItem: React.FC<NotificationItemProps> = ({ notification: n, on
       </div>
       {/* Always rendered to avoid layout shift; invisible when read */}
       <div className={`w-2 h-2 rounded-full bg-blue-500 flex-shrink-0 mt-1.5 transition-opacity ${n.isRead ? 'opacity-0' : 'opacity-100'}`} />
-    </a>
+    </Item>
   );
 };
 

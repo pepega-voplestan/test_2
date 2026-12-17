@@ -57,6 +57,10 @@ make prod             # Docker production (ports 80/443)
 - **Rate limit fallback** — upload + shout-create rate limit falls back to IP if unauthenticated; test both auth states when touching these endpoints
 - **`user_gifs` protects media** — a personal-library GIF is attached to no post, so any reclaim/orphan check consulting only `shout_media`/`comment_media` deletes every user's saved library. Use `hasLiveReference`/`hasAnyReference` in `workers/src/helpers/media-refs.ts`; never open-code the reference check
 - **`buildMedia` can return a video DTO with no `url`** — an expired video (`media_meta.reclaimed.video`) yields `{ type: "video", expired: true, width, height }` with no `url` and no `thumb`. Every `<video src=…>` call site must branch on `expired` and render the Russian tombstone; TypeScript will NOT catch a miss, because React types `src` as optional. Same for an expired image's `full`, which is omitted rather than repointed at `url`
+- **`/api/v1/events` (exact path) is the SSE stream** — event routes live under `/api/v1/events/:slug…`, mounted after it; never add a route on the bare path. The slug is the only event address (web `/:slug` and `/events/:slug`; no short paths)
+- **System account «🛡️ Администрация»** (`SYSTEM_USER_ID` / `SYSTEM_USER_NAME` in `api/src/helpers/system-user.js`, created by the 014 migration) sends event notifications; the emoji is deliberate — usernames cannot contain one, so it cannot be impersonated; it is excluded from search, user listings and mention autocomplete, and test `cleanDb()` keeps it. New user listings must exclude it too
+- **`express.json` is skipped for `/admin`** (`api/src/app.js`) — AdminJS parses its own request bodies and throws `WrongArgumentError` on an already-parsed one, which breaks every admin action
+- **No job changes an event award after fixing it** — `event-phase` only creates awards at `ends_at`; after «Выбрать игру до» open awards wait for the admin («Подарено»/«Аннулировать»), and the event stays visible read-only (`delivering`) until all are final. Rewards are rows in `game_config.rewards` (no prize table, no stock, no Steam price check); the API's and worker's award calculations must match `contracts/points-awards-cases.json`
 - **`buildMedia` can return `undefined`** — it does so once `media_meta.reclaimed.files` is true, so the media row outlives its files. Every caller must treat `undefined` as "no media" (`...(media ? { media } : {})`), never assume a DTO; `buildGallery` already filters and collapses below two survivors
 
 ## Key Reference Files
@@ -80,6 +84,7 @@ make prod             # Docker production (ports 80/443)
 | Change char counting logic | `api/src/helpers/common.js` + `web/tests/unit/effectiveLength.test.ts` |
 | Add a new context provider | Follow order in `web/App.tsx` (see provider order in [web docs](docs/web.md)) |
 | Change live comments sidebar | `web/context/CommentFeedContext.tsx` + `CommentFeedPanel.tsx` / `CommentFeedToggle.tsx` + Header slot; data from `GET /comments` and the `new_comment`/`edit_comment` payloads in `api/src/routes/comments.js` (feature 012) |
+| Events platform (feature 014) | `api/src/events/` (shell: services, `phase.js`, `play.js` `withPlayTx`, locks, notifier) + one folder per mechanic in `api/src/events/mechanics/<name>/` (rules, awards, service, router, admin) + `api/src/routes/events.js` + admin in `api/src/admin-event-*.js(x)` + `workers/src/jobs/event-phase.ts` (the only event job; no email; award calculation in `workers/src/mechanics/`) + `web/events/` (shell) and `web/events/mechanics/<name>/`. Front ends are picked by `events.frontend` and tied to a mechanic: `api/src/events/frontends.js` `FRONTENDS` ↔ `web/events/frontends.ts` (drift test `web/tests/unit/eventFrontends.test.ts`); spec `specs/014-events-platform/` |
 | Extend search (add type) | `api/src/routes/search.js` — add handler to `searchHandlers` map + Zod enum |
 
 <!-- ESSENTIAL:END -->
@@ -94,5 +99,5 @@ make prod             # Docker production (ports 80/443)
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/012-comments-feed/plan.md
+at specs/014-events-platform/plan.md
 <!-- SPECKIT END -->

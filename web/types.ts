@@ -86,15 +86,30 @@ export interface MentionUser {
   avatar: string;
 }
 
+export type EventNotificationType =
+  | 'event_award_pending'
+  | 'event_award_rejected'
+  | 'event_award_delivered'
+  | 'event_award_forfeited';
+
 export interface Notification {
   id: string;
-  type: 'mention' | 'reply';
+  type: 'mention' | 'reply' | EventNotificationType;
   actor: { id: string; name: string; avatar: string };
   shoutId: string | null;
   commentId: string | null;
   isRead: boolean;
   timestamp: string;
   snippet?: string;
+  /** Present for the event_award_* types (feature 014). */
+  event?: {
+    title: string;
+    /** null once the event is hidden: the item then has no link. */
+    path: string | null;
+    reward_title: string;
+    reason: string | null;
+    can_choose: boolean;
+  };
 }
 
 export interface PollOption {
@@ -134,4 +149,107 @@ export interface Shout {
   poll?: Poll;
   isDeleted?: boolean;
   isPinned?: boolean;
+}
+/* ───────────── Events platform (feature 014), contracts/events-api.md ───────────── */
+
+/** The phases a visible event can be in; draft and hidden are 404s. `delivering` is read-only. */
+export type EventPhase = 'active' | 'claiming' | 'delivering';
+
+/** A reward as the admin set it, copied onto the award when it is fixed. */
+export interface EventReward {
+  title: string;
+  cap_minor: number;
+  min_points?: number;
+  top_rank?: number;
+}
+
+/** The chosen game: only the parsed store link; nobody checks a price automatically. */
+export interface EventChoice {
+  app_id: number;
+  app_url: string;
+}
+
+export type EventAwardStatus = 'pending_choice' | 'chosen' | 'rejected' | 'delivered' | 'forfeited';
+
+export interface EventAward {
+  id: string;
+  status: EventAwardStatus;
+  reward: EventReward;
+  currency: string;
+  choice: EventChoice | null;
+  reason: string | null;
+  delivered_at: string | null;
+  can_choose: boolean;
+}
+
+/** The shell's part of every event page; `M`, `V` and `G` are the mechanic's name, view and game block. */
+interface EventPageStateOf<M extends string, V, G> {
+  event: {
+    slug: string;
+    title: string;
+    description: string;
+    mechanic: M;
+    /** Key into web/events/frontends.ts; must match api/src/events/frontends.js. */
+    frontend: string | null;
+    phase: EventPhase;
+    dates: Record<'starts_at' | 'ends_at' | 'claim_ends_at', string | null>;
+    view: V;
+  };
+  eligibility: { eligible: boolean; reasons: string[] };
+  me: { /** steamcommunity.com/profiles/<steamID64>, where gifts go. */ steam_url: string } | null;
+  awards: EventAward[];
+  game: G;
+  server_now: string;
+}
+
+/* The points mechanic (api/src/events/mechanics/points). */
+
+export interface PointsOutcome {
+  label: string;
+  points: number;
+  weight: number;
+  jackpot: boolean;
+}
+
+export interface PointsView {
+  outcomes: PointsOutcome[];
+  allowance: { per_period: number; period: string };
+  milestones: { min_points: number; title: string; cap_minor: number }[];
+  top_rewards: { top_rank: number; title: string; cap_minor: number }[];
+  /** 0 hides the top list. */
+  top_list_size: number;
+  currency: string;
+}
+
+export interface PointsMe {
+  points: number;
+  /** null for a participant who does not count in the ranking. */
+  place: number | null;
+  next_milestone: { min_points: number; remaining: number } | null;
+  plays_left: number;
+  /** null while plays are left today. */
+  next_play_at: string | null;
+}
+
+export interface PointsTopEntry {
+  place: number;
+  username: string;
+  points: number;
+}
+
+export interface PointsGame {
+  me: PointsMe | null;
+  top: PointsTopEntry[];
+}
+
+export type PointsPageState = EventPageStateOf<'points', PointsView, PointsGame>;
+
+/** Every mechanic's page state; narrow on `event.mechanic`. */
+export type EventPageState = PointsPageState;
+
+export interface PointsPlayResult {
+  result: { outcome_index: number; label: string; points: number; jackpot: boolean };
+  replayed: boolean;
+  game: PointsGame;
+  server_now: string;
 }

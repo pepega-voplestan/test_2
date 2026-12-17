@@ -1,0 +1,345 @@
+{
+ "description": "Award calculation cases for the points mechanic. Loaded by api/tests/unit/points-awards.test.js (api/src/events/mechanics/points/awards.js assignAwards) and workers/tests/points-awards.test.ts (workers/src/mechanics/points.ts). 'ranked' is already in ranking order and already excludes banned users and the system account, which the database query filters; 'database' cases list the raw participants and are run against Postgres. 'expected' is user_id → reward title, in ranking order.",
+ "cases": [
+  {
+   "name": "highest milestone only; the top place replaces the milestone",
+   "rewards": [
+    {
+     "min_points": 300,
+     "title": "Игра до 5 €",
+     "cap_minor": 500
+    },
+    {
+     "min_points": 500,
+     "title": "Игра до 15 €",
+     "cap_minor": 1500
+    },
+    {
+     "top_rank": 1,
+     "title": "Победитель",
+     "cap_minor": 10000
+    }
+   ],
+   "ranked": [
+    {
+     "user_id": "a",
+     "points": 1200
+    },
+    {
+     "user_id": "b",
+     "points": 600
+    },
+    {
+     "user_id": "c",
+     "points": 350
+    },
+    {
+     "user_id": "d",
+     "points": 100
+    }
+   ],
+   "expected": [
+    [
+     "a",
+     "Победитель"
+    ],
+    [
+     "b",
+     "Игра до 15 €"
+    ],
+    [
+     "c",
+     "Игра до 5 €"
+    ]
+   ]
+  },
+  {
+   "name": "the threshold is inclusive",
+   "rewards": [
+    {
+     "min_points": 300,
+     "title": "Игра до 5 €",
+     "cap_minor": 500
+    }
+   ],
+   "ranked": [
+    {
+     "user_id": "a",
+     "points": 300
+    },
+    {
+     "user_id": "b",
+     "points": 299
+    }
+   ],
+   "expected": [
+    [
+     "a",
+     "Игра до 5 €"
+    ]
+   ]
+  },
+  {
+   "name": "a top place is won with any score, even below every milestone",
+   "rewards": [
+    {
+     "min_points": 300,
+     "title": "Игра до 5 €",
+     "cap_minor": 500
+    },
+    {
+     "min_points": 500,
+     "title": "Игра до 15 €",
+     "cap_minor": 1500
+    },
+    {
+     "top_rank": 1,
+     "title": "Победитель",
+     "cap_minor": 10000
+    }
+   ],
+   "ranked": [
+    {
+     "user_id": "a",
+     "points": 10
+    }
+   ],
+   "expected": [
+    [
+     "a",
+     "Победитель"
+    ]
+   ]
+  },
+  {
+   "name": "more top places than participants: the extra places go to nobody",
+   "rewards": [
+    {
+     "min_points": 300,
+     "title": "Игра до 5 €",
+     "cap_minor": 500
+    },
+    {
+     "min_points": 500,
+     "title": "Игра до 15 €",
+     "cap_minor": 1500
+    },
+    {
+     "top_rank": 1,
+     "title": "1 место",
+     "cap_minor": 9000
+    },
+    {
+     "top_rank": 2,
+     "title": "2 место",
+     "cap_minor": 5000
+    },
+    {
+     "top_rank": 3,
+     "title": "3 место",
+     "cap_minor": 3000
+    }
+   ],
+   "ranked": [
+    {
+     "user_id": "a",
+     "points": 50
+    },
+    {
+     "user_id": "b",
+     "points": 40
+    }
+   ],
+   "expected": [
+    [
+     "a",
+     "1 место"
+    ],
+    [
+     "b",
+     "2 место"
+    ]
+   ]
+  },
+  {
+   "name": "no participants, no awards",
+   "rewards": [
+    {
+     "min_points": 300,
+     "title": "Игра до 5 €",
+     "cap_minor": 500
+    },
+    {
+     "min_points": 500,
+     "title": "Игра до 15 €",
+     "cap_minor": 1500
+    },
+    {
+     "top_rank": 1,
+     "title": "Победитель",
+     "cap_minor": 10000
+    }
+   ],
+   "ranked": [],
+   "expected": []
+  },
+  {
+   "name": "milestones only: everyone at or above a threshold gets one award",
+   "rewards": [
+    {
+     "min_points": 300,
+     "title": "Игра до 5 €",
+     "cap_minor": 500
+    },
+    {
+     "min_points": 500,
+     "title": "Игра до 15 €",
+     "cap_minor": 1500
+    }
+   ],
+   "ranked": [
+    {
+     "user_id": "a",
+     "points": 900
+    },
+    {
+     "user_id": "b",
+     "points": 500
+    },
+    {
+     "user_id": "c",
+     "points": 499
+    }
+   ],
+   "expected": [
+    [
+     "a",
+     "Игра до 15 €"
+    ],
+    [
+     "b",
+     "Игра до 15 €"
+    ],
+    [
+     "c",
+     "Игра до 5 €"
+    ]
+   ]
+  }
+ ],
+ "database": [
+  {
+   "name": "tie on points: the earlier reached_points_at takes the place",
+   "rewards": [
+    {
+     "top_rank": 1,
+     "title": "Победитель",
+     "cap_minor": 10000
+    }
+   ],
+   "participants": [
+    {
+     "user_id": "late",
+     "points": 500,
+     "reached_points_at": "2027-01-01T10:00:05Z",
+     "joined_at": "2027-01-01T09:00:00Z"
+    },
+    {
+     "user_id": "early",
+     "points": 500,
+     "reached_points_at": "2027-01-01T10:00:01Z",
+     "joined_at": "2027-01-01T09:30:00Z"
+    }
+   ],
+   "expected": [
+    [
+     "early",
+     "Победитель"
+    ]
+   ]
+  },
+  {
+   "name": "full tie: the earlier join takes the place",
+   "rewards": [
+    {
+     "top_rank": 1,
+     "title": "Победитель",
+     "cap_minor": 10000
+    }
+   ],
+   "participants": [
+    {
+     "user_id": "second",
+     "points": 500,
+     "reached_points_at": "2027-01-01T10:00:00Z",
+     "joined_at": "2027-01-01T09:30:00Z"
+    },
+    {
+     "user_id": "first",
+     "points": 500,
+     "reached_points_at": "2027-01-01T10:00:00Z",
+     "joined_at": "2027-01-01T09:00:00Z"
+    }
+   ],
+   "expected": [
+    [
+     "first",
+     "Победитель"
+    ]
+   ]
+  },
+  {
+   "name": "banned users and the system account get nothing; the top moves down",
+   "rewards": [
+    {
+     "min_points": 300,
+     "title": "Игра до 5 €",
+     "cap_minor": 500
+    },
+    {
+     "min_points": 500,
+     "title": "Игра до 15 €",
+     "cap_minor": 1500
+    },
+    {
+     "top_rank": 1,
+     "title": "Победитель",
+     "cap_minor": 10000
+    }
+   ],
+   "participants": [
+    {
+     "user_id": "banned",
+     "is_banned": 1,
+     "points": 2000,
+     "reached_points_at": "2027-01-01T10:00:00Z",
+     "joined_at": "2027-01-01T09:00:00Z"
+    },
+    {
+     "user_id": "00000000-0000-4000-8000-000000000001",
+     "points": 1500,
+     "reached_points_at": "2027-01-01T10:00:00Z",
+     "joined_at": "2027-01-01T09:00:00Z"
+    },
+    {
+     "user_id": "ok",
+     "points": 350,
+     "reached_points_at": "2027-01-01T10:00:00Z",
+     "joined_at": "2027-01-01T09:00:00Z"
+    },
+    {
+     "user_id": "zero",
+     "points": 0,
+     "reached_points_at": null,
+     "joined_at": "2027-01-01T08:00:00Z"
+    }
+   ],
+   "expected": [
+    [
+     "ok",
+     "Победитель"
+    ]
+   ]
+  }
+ ]
+}

@@ -14,6 +14,7 @@ import pollsRouter from "./polls.js";
 import socialsRouter from "./socials.js";
 import searchRouter from "./search.js";
 import gifsRouter from "./gifs.js";
+import eventsRouter from "./events.js";
 
 const steamCache = new Map();
 const STEAM_CACHE_TTL = 60 * 60 * 1000; // 1 hour
@@ -73,4 +74,6 @@ export function mountRoutes(app) {
   app.use("/api/v1", socialsRouter);
   app.use("/api/v1", searchRouter);
   app.use("/api/v1", gifsRouter);
+  // Only paths with a segment after /events/: the bare GET /api/v1/events is the SSE stream above (R1).
+  app.use("/api/v1", eventsRouter);
 }

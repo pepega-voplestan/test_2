@@ -2,11 +2,13 @@ import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import AdminJS, { ComponentLoader } from "adminjs";
 import AdminJSExpress from "@adminjs/express";
+import express from "express";
 import { Database, Resource, getModelByName } from "@adminjs/prisma";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { getClientStats, broadcast } from "./sse.js";
 import { verifyPassword } from "./auth.js";
+import { eventResources, EVENT_TRANSLATIONS } from "./admin-event-resources.js";
 
 AdminJS.registerAdapter({ Database, Resource });
 
@@ -14,6 +16,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const componentLoader = new ComponentLoader();
 const Components = {
   Dashboard: componentLoader.add("Dashboard", join(__dirname, "admin-dashboard")),
+  EventEditor: componentLoader.add("EventEditor", join(__dirname, "admin-event-editor")),
+  EventQueue: componentLoader.add("EventQueue", join(__dirname, "admin-event-queue")),
+  EventReasonForm: componentLoader.add("EventReasonForm", join(__dirname, "admin-event-reason")),
+  DateMsk: componentLoader.add("DateMsk", join(__dirname, "admin-date-msk")),
+  ExternalLink: componentLoader.add("ExternalLink", join(__dirname, "admin-external-link")),
 };
 
 let _dashRedis = null;
@@ -437,6 +444,7 @@ export async function setupAdmin() {
         },
       },
 
+      ...eventResources(Components),
     ],
     componentLoader,
     dashboard: {
@@ -510,6 +518,8 @@ export async function setupAdmin() {
         };
       },
     },
+    locale: { language: "en", availableLanguages: ["en"], translations: { en: EVENT_TRANSLATIONS } },
+    assets: { styles: ["/admin/custom/admin.css"] },
     branding: {
       companyName: "Вопли — Админ-панель",
       softwareBrothers: false,
@@ -543,5 +553,7 @@ export async function setupAdmin() {
     }
   );
 
-  return { admin, adminRouter };
+  // Served outside the AdminJS router so the stylesheet also loads on its login page.
+  const adminAssets = express.static(join(__dirname, "admin-assets"), { maxAge: "1h" });
+  return { admin, adminRouter, adminAssets };
 }

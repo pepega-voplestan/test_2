@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { plural, pluralize, FILE_FORMS, IMAGE_FORMS } from '../../utils/plural';
+import { plural, pluralize, FILE_FORMS, IMAGE_FORMS, POINT_FORMS, ATTEMPT_FORMS } from '../../utils/plural';
 
 describe('plural — Russian declension', () => {
   it('uses the "one" form for 1 and numbers ending in 1', () => {
@@ -58,5 +58,23 @@ describe('pluralize', () => {
     expect(pluralize(3, FILE_FORMS)).toBe('3 файла');
     expect(pluralize(5, FILE_FORMS)).toBe('5 файлов');
     expect(pluralize(11, FILE_FORMS)).toBe('11 файлов');
+  });
+});
+
+describe('plural — event nouns (feature 014)', () => {
+  const cases: [number, string, string][] = [
+    [0, 'очков', 'попыток'],
+    [1, 'очко', 'попытка'],
+    [2, 'очка', 'попытки'],
+    [5, 'очков', 'попыток'],
+    [11, 'очков', 'попыток'],
+    [21, 'очко', 'попытка'],
+    [22, 'очка', 'попытки'],
+    [25, 'очков', 'попыток'],
+  ];
+  it.each(cases)('%i → %s / %s', (n, point, attempt) => {
+    expect(plural(n, POINT_FORMS)).toBe(point);
+    expect(plural(n, ATTEMPT_FORMS)).toBe(attempt);
+    expect(pluralize(n, POINT_FORMS)).toBe(`${n} ${point}`);
   });
 });
