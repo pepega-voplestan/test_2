@@ -201,14 +201,17 @@
         left: 0;
         right: 0;
         margin-inline: auto;
-        /* The clip is always shown whole: full width, or on a window wider than the clip as tall as
-           the screen and centred. Then its sides fade into the page like its bottom; --side is the
-           gap on each side, so a clip that fills the width gets no side fade. --clip-ratio must
-           match the loaded clip: 16:9 on landscape screens, 4:3 on portrait (WinterBackdrop.tsx). */
+        /* Full width, so ordinary screens (16:9 and maximised windows a little wider) get no side
+           shades; up to a fifth of the clip may then sit below the screen — its bottom fades out
+           anyway and scrolling brings it up. Only on a much wider window (ultrawide) is the width
+           capped, the clip centred and its sides faded like its bottom; --side is the gap on each
+           side. --clip-ratio must match the loaded clip: 16:9 on landscape screens, 4:3 on
+           portrait (WinterBackdrop.tsx). */
         --clip-ratio: 16 / 9;
-        width: min(100%, calc((100vh - 52px) * var(--clip-ratio)));
+        --fit-width: calc((100vh - 52px) * var(--clip-ratio) * 1.25);
+        width: min(100%, var(--fit-width));
         height: auto;
-        --side: clamp(0px, calc((100vw - (100vh - 52px) * var(--clip-ratio)) / 2), 220px);
+        --side: clamp(0px, calc((100vw - var(--fit-width)) / 2), 220px);
         z-index: -1;
         pointer-events: none;
         will-change: transform;
