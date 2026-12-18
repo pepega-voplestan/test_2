@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { navigateTo } from '../hooks/useRoute';
@@ -7,6 +7,9 @@ import NotificationDropdown from './NotificationDropdown';
 import SearchDropdown from './SearchDropdown';
 import CommentFeedToggle from './CommentFeedToggle';
 import EventShortcut from './EventShortcut';
+
+/** Breathing room kept between the full logo and the header actions before it collapses. */
+const LOGO_GAP_PX = 12;
 
 const Header: React.FC = () => {
   const { user, openModal, logout } = useAuth();
@@ -17,6 +20,28 @@ const Header: React.FC = () => {
   useEffect(() => { if (!user) setSearchOpen(false); }, [user]);
 
   useScrollLock(confirmLogout);
+
+  const rowRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const fullLogoRef = useRef<HTMLSpanElement>(null);
+  const [compactLogo, setCompactLogo] = useState(false);
+
+  // The actions' width varies (guest vs user, the seasonal event shortcut), so the
+  // logo collapses on measured fit rather than a fixed breakpoint. The full word stays
+  // rendered (out of flow when compact) so its width can always be measured; collapsing
+  // never changes the actions' width, so this cannot oscillate.
+  useLayoutEffect(() => {
+    const row = rowRef.current, actions = actionsRef.current, full = fullLogoRef.current;
+    if (!row || !actions || !full) return;
+    const measure = () => {
+      const style = getComputedStyle(row);
+      const inner = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      setCompactLogo(full.offsetWidth + LOGO_GAP_PX > inner - actions.offsetWidth);
+    };
+    const observer = new ResizeObserver(measure);
+    [row, actions, full].forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
 
   const handleLogoClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -31,15 +56,22 @@ const Header: React.FC = () => {
   return (
     <>
     <header className="bg-th-page h-[52px] border-b border-th-border-2 sticky top-0 z-50 flex items-center justify-center transition-colors">
-      <div className="w-full max-w-[1100px] px-4 flex items-center">
+      <div ref={rowRef} className="w-full max-w-[1100px] px-4 flex items-center">
         {/* Logo — removed from layout on narrow screens while search is open */}
-        <a href="/" onClick={handleLogoClick} className={`shrink-0 items-center ${searchOpen ? 'hidden sm:flex' : 'flex'}`}>
-          <div className="text-th-text font-bold text-2xl tracking-tighter">
+        <a href="/" onClick={handleLogoClick} aria-label="ВОПЛИ" className={`relative shrink-0 items-center ${searchOpen ? 'hidden sm:flex' : 'flex'}`}>
+          <span
+            ref={fullLogoRef}
+            aria-hidden="true"
+            className={`text-th-text font-bold text-2xl tracking-tighter whitespace-nowrap${compactLogo ? ' absolute invisible pointer-events-none' : ''}`}
+          >
             ВОПЛИ
-          </div>
+          </span>
+          {compactLogo && (
+            <span aria-hidden="true" className="text-th-text font-bold text-2xl tracking-tighter">В</span>
+          )}
         </a>
 
-        <div className={`flex items-center gap-4 sm:ml-auto sm:flex-none${searchOpen ? ' flex-1' : ' ml-auto'}`}>
+        <div ref={actionsRef} className={`flex items-center gap-4 sm:ml-auto sm:flex-none${searchOpen ? ' flex-1' : ' ml-auto'}`}>
           <div className="flex items-center gap-2 text-th-text-3">
             {/* Search */}
             {user && <SearchDropdown onFocusChange={setSearchOpen} />}
