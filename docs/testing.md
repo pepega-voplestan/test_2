@@ -52,8 +52,9 @@ Vitest, no jsdom. `npm test` needs `TEST_DATABASE_URL` (same test DB as the API)
 - `media-refs.test.ts` — what protects media from reclaim, including the personal GIF library and ban-removed content
 - `media-reclaim.test.ts` — the daily never-published sweep, its protections, and cursor batching
 - `event-phase.test.ts`, `points-awards.test.ts` (feature 014; helpers in `event-db.ts`) — award fixing, reruns as no-ops, nothing happening at `claim_ends_at`, and parity with the API's award calculation
+- `db-backup.test.ts` — `DATABASE_URL` → libpq env, pruning (never the newest, ignores `.partial`), and a real `pg_dump` round trip plus failure cleanup; the last two skip when `pg_dump` is not on `PATH`
 
-`notification-cleanup` and `db-backup` are untested.
+`notification-cleanup` is untested.
 
 ## Git Hooks (Husky)
 

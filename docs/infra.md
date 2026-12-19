@@ -45,7 +45,7 @@ workers/src/
 | Job | Schedule | Action |
 |-----|----------|--------|
 | `notification-cleanup` | 00:00 UTC daily | Hard-delete notifications older than 14 days |
-| `db-backup` | 02:00 UTC daily | PostgreSQL dump backup, keep last 7 |
+| `db-backup` | 02:00 UTC daily | `pg_dump --format=custom` to `/data/backups/vopley-<ISO time>.dump`, keep last `KEEP_BACKUPS` (default 7, never fewer than 1) |
 | `original-downgrade` | hourly, on the hour | Downgrade original-quality JPG/PNG past their 24h window |
 | `media-reclaim` | 03:00 UTC daily | Reclaim files for media no display surface can reach (currently: never-published uploads past `MEDIA_UNPUBLISHED_GRACE_DAYS`) |
 | `image-variant-expiry` | 04:00 UTC daily | Remove `1600.webp` for still images older than 7 days |
@@ -178,21 +178,28 @@ Jobs registered idempotently via `upsertJobScheduler` (safe on restart). Dev con
 
 ## Backup & Restore
 
+Two independent database backups exist, both `pg_dump` custom-format archives:
+
+- **Nightly** — the `db-backup` worker job (see Background Jobs). The worker image installs `postgresql16-client` (`workers/Dockerfile`; `pg_dump` must be at least the server's major version). In prod the dumps land on the host in `./backups/db/` (bind mount in `docker-compose.yml`), so they survive a rebuild and can be copied off the server. Each dump is written as `.partial` and renamed on success, so a failed run never looks like a backup or counts in pruning. The job connects with libpq `PG*` env vars derived from `DATABASE_URL`, which keeps the password out of the process list and drops Prisma-only URL params.
+- **On demand** — `scripts/backup.sh`:
+
 ```sh
-./scripts/backup.sh prod                     # timestamped tarballs in ./backups/
+./scripts/backup.sh prod                     # ./backups/prod-db-TS.dump + prod-media-TS.tar.gz
 ./scripts/backup.sh prod --upload             # + rclone to Google Drive
-./scripts/backup.sh prod --no-media           # skip the media archive (database/session data only)
+./scripts/backup.sh prod --no-media           # database only
 ./scripts/restore.sh prod                     # latest (prompts for confirmation, stops containers)
 ./scripts/restore.sh prod TIMESTAMP
 ```
 
-Keeps last 3 snapshots per type (configurable via `KEEP` in script), rotated locally, on the DO volume, and on the rclone remote. `--no-media` is fully independent of `--upload` and combinable with it. `restore.sh` tolerates a missing media archive for a timestamp (treats it as a valid `--no-media` backup) and restores the database only, leaving `/media` untouched.
+`backup.sh` runs `pg_dump` inside the `postgres` (`postgres-dev` for `dev`) service via `docker compose exec`, so the stack must be running; it is a consistent snapshot while the app keeps serving. Sessions and job queues live in Redis and are not backed up: after a restore users sign in again, and job schedules re-register when the worker starts. Archives named `{prefix}-appdata-*.tar.gz` predate the switch to Postgres dumps and contain **no database**; rotation no longer touches them, so delete them by hand.
+
+Keeps last 3 backups per type (configurable via `KEEP` in script), rotated locally, on the DO volume, and on the rclone remote. `--no-media` is fully independent of `--upload` and combinable with it.
+
+`restore.sh` stops the stack, starts only Postgres (`up --wait`), checks the archive with `pg_restore --list`, then **drops and recreates** the database before `pg_restore --no-owner --exit-on-error --single-transaction`. Recreating rather than restoring over it matters: tables a later migration added would otherwise survive and break the next `prisma migrate deploy`. It tolerates a missing media archive for a timestamp (treats it as a valid `--no-media` backup), leaving `/media` untouched. Both scripts use `docker-compose.local.yml` for `dev`.
 
 Makefile shortcuts: `make backup`, `make backup-upload`, `make backup-no-media`, `make restore`.
 
-**`make db-pull` / `make db-pull-local` are broken, same root cause.** Both run `sqlite3 /data/app.db ".backup ..."` inside the `api` container and `docker cp` the result to `./app.db` — pre-Postgres remnants. `/data/app.db` no longer exists, so the target fails outright rather than degrading quietly. To pull a database copy today, use `pg_dump` against the `postgres` container directly, or take the daily dump produced by the `db-backup` worker job. Flagged rather than fixed for the same reason as the `backup.sh` step below: the correct replacement is a deliberate choice, not a mechanical substitution.
-
-**`scripts/backup.sh`'s "database" step is currently dead code in production.** It runs `sqlite3 .backup` against `/data/app.db` and `/data/sessions.sqlite` inside the `api` container — remnants from before the Postgres/Redis migration. Neither file exists anymore: Postgres runs in its own `postgres` container/volume (not the `api` container's `/data` mount), and sessions live in Redis via `connect-redis` (see `api/src/app.js`). The step silently logs "not found, skipping" for both and produces a near-empty `{prefix}-appdata-*.tar.gz`. The **actual** database backup is the `db-backup` worker job (PostgreSQL dump, daily at 02:00 UTC, see Background Jobs above) — `backup.sh` today only meaningfully backs up media. Worth fixing (either wire it to a real `pg_dump`/`pg_basebackup`, or drop the step and rely solely on the worker job) — flagged here rather than fixed, since it changes backup behavior and should be a deliberate decision.
+**`make db-pull` / `make db-pull-local` are broken.** Both run `sqlite3 /data/app.db ".backup ..."` inside the `api` container and `docker cp` the result to `./app.db` — pre-Postgres remnants. `/data/app.db` no longer exists, so the target fails outright rather than degrading quietly. To pull a database copy today, run `./scripts/backup.sh prod --no-media`, or take the latest nightly dump from `./backups/db/`.
 
 ## Known Tech Debt
 
@@ -200,7 +207,6 @@ Makefile shortcuts: `make backup`, `make backup-upload`, `make backup-no-media`,
 - No Prettier / auto-formatter (ESLint active, no style enforcement)
 - No React error boundaries
 - Tailwind loaded via CDN (not bundled)
-- `scripts/backup.sh`'s database-backup step is dead code (targets removed SQLite files) — see Backup & Restore above
 - Planned notification types `shout_like`/`comment_like` not yet implemented
 - `components/` directory has no test files (contexts + hooks are covered)
-- `workers/` has a Vitest suite (`workers/tests/`) covering `original-downgrade`, `media-reclaim`, and the reclaim helpers; `notification-cleanup` and `db-backup` are still untested. Run via `make test-workers`, included in `make test-all`, and run in CI alongside lint.
+- `workers/` has a Vitest suite (`workers/tests/`) covering `original-downgrade`, `media-reclaim`, `db-backup`, and the reclaim helpers; `notification-cleanup` is still untested. The `db-backup` cases that run a real `pg_dump` skip when it is not on `PATH`. Run via `make test-workers`, included in `make test-all`, and run in CI alongside lint.
