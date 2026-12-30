@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import supertest from "supertest";
+import { captureLogs } from "../log-capture.js";
 
 // ── Mocks (hoisted; persist through vi.resetModules) ─────────────────────────
 
@@ -85,11 +86,16 @@ describe("app.js — development mode branches", () => {
 
   // ── lines 15-17: request logging middleware ───────────────────────────────
 
-  it("logs each request method and path to console", async () => {
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    await supertest(app).get("/api/v1/health");
-    expect(spy).toHaveBeenCalledWith(expect.stringMatching(/GET.*\/api\/v1\/health/));
-    spy.mockRestore();
+  it("logs a refused request's method, path and status", async () => {
+    const logs = captureLogs();
+    try {
+      await supertest(app).post("/api/v1/gifs/upload");
+      await vi.waitFor(() =>
+        expect(logs.lines()).toContainEqual(expect.objectContaining({ method: "POST", path: "/api/v1/gifs/upload", status: 401 }))
+      );
+    } finally {
+      logs.restore();
+    }
   });
 
   // ── lines 23-30: admin panel setup ───────────────────────────────────────

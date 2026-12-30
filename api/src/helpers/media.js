@@ -1,6 +1,9 @@
 import fs from "fs";
 import path from "path";
 import multer from "multer";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("media");
 
 /* ---------- Avatar constants ---------- */
 
@@ -72,7 +75,7 @@ try {
   fs.mkdirSync(MEDIA_DIR, { recursive: true });
   fs.mkdirSync(MEDIA_TMP_DIR, { recursive: true });
 } catch (e) {
-  console.error("[Media] Could not create media directories:", e.message);
+  log.error({ err: e }, "could not create media directories");
 }
 
 /* ---------- Size-limit message (Russian, MB) ---------- */
@@ -174,7 +177,7 @@ export async function fetchYouTubeMeta(videoId) {
     const data = await res.json();
     return { videoId, title: data.title || null, channel: data.author_name || null };
   } catch (e) {
-    console.error("[YouTube] oEmbed fetch failed:", e.message);
+    log.info({ err: e, videoId }, "youtube title lookup failed, saved without a title");
     return { videoId };
   }
 }

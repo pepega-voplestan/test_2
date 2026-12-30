@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import sharp from "sharp";
 import { prisma } from "../db.js";
+import { createLogger, keepRequest, startFlow } from "../logger.js";
 import { requireAuth } from "../auth.js";
 import {
   AVATAR_DIR, AVATAR_SIZES, AVATAR_MIN_DIM, avatarUpload,
@@ -13,6 +14,7 @@ import {
 } from "../helpers/media.js";
 
 const router = Router();
+const log = createLogger("media");
 
 /* serve avatar */
 router.get("/avatars/:userId/:file", (req, res) => {
@@ -29,12 +31,11 @@ router.get("/avatars/:userId/:file", (req, res) => {
 
 /* media upload */
 router.post("/upload/media", requireAuth, (req, res) => {
-  mediaUpload.single("file")(req, res, async (multerErr) => {
+  mediaUpload.single("file")(req, res, keepRequest(async (multerErr) => {
     if (multerErr) {
       const msg = multerErr.code === "LIMIT_FILE_SIZE"
         ? oversizedMessage()
         : multerErr.message || "Ошибка загрузки";
-      console.log(`[Media] Upload rejected: ${msg}`);
       return res.status(400).json({ error: msg });
     }
 
@@ -46,7 +47,7 @@ router.post("/upload/media", requireAuth, (req, res) => {
     const authCheck = await prisma.user.findUnique({ where: { id: userId }, select: { is_banned: true, is_media_allowed: true } });
     if (authCheck?.is_banned) return res.status(403).json({ error: "Вы забанены!" });
     if (!authCheck?.is_media_allowed) return res.status(403).json({ error: "Вам запрещено прикреплять медиафайлы" });
-    console.log(`[Media] Processing upload for ${userId}, ${req.file.size} bytes, ${req.file.mimetype}`);
+    const flow = startFlow(log, "media_upload", { bytes: req.file.size, mime: req.file.mimetype });
 
     // Track the tmp dir so a mid-processing failure never leaves a partial/corrupt file.
     let cleanupDir = null;
@@ -69,6 +70,7 @@ router.post("/upload/media", requireAuth, (req, res) => {
 
         const permanentDir = path.join(MEDIA_DIR, mediaId);
         fs.renameSync(tmpDir, permanentDir);
+        flow.step("files_moved", { mediaId });
 
         await prisma.media.create({
           data: {
@@ -80,7 +82,7 @@ router.post("/upload/media", requireAuth, (req, res) => {
           },
         });
 
-        console.log(`[Media] Video upload complete: ${mediaId}`);
+        flow.done();
         return res.json({
           ok: true,
           mediaId,
@@ -115,6 +117,7 @@ router.post("/upload/media", requireAuth, (req, res) => {
       if (meta.width * meta.height > MEDIA_MAX_PIXELS) {
         return res.status(400).json({ error: `Изображение слишком большое (макс. ${Math.round(MEDIA_MAX_PIXELS / 1_000_000)} МП)` });
       }
+      flow.step("validated", { width: meta.width, height: meta.height });
 
       const mediaId = crypto.randomUUID();
       const tmpDir = path.join(MEDIA_TMP_DIR, mediaId);
@@ -154,6 +157,8 @@ router.post("/upload/media", requireAuth, (req, res) => {
         }
       }
 
+      flow.step("variants_written", { mediaId, variants });
+
       // Original-quality path (JPG/PNG only): keep a lossless, metadata-stripped
       // copy of the original for the first 24h. The full-size view serves it until
       // the scheduled downgrade reclaims it (see workers/original-downgrade).
@@ -184,6 +189,7 @@ router.post("/upload/media", requireAuth, (req, res) => {
       // Atomic move: tmp → permanent
       const permanentDir = path.join(MEDIA_DIR, mediaId);
       fs.renameSync(tmpDir, permanentDir);
+      flow.step("files_moved");
 
       // Create media record in DB
       await prisma.media.create({
@@ -196,7 +202,7 @@ router.post("/upload/media", requireAuth, (req, res) => {
         },
       });
 
-      console.log(`[Media] Upload complete: ${mediaId}, ${variants.join("/")}w${isAnimatedGif ? " (animated GIF)" : ""}`);
+      flow.done({ animated: Boolean(isAnimatedGif), original: Boolean(origFile) });
       res.json({
         ok: true,
         mediaId,
@@ -216,20 +222,19 @@ router.post("/upload/media", requireAuth, (req, res) => {
       if (cleanupDir) {
         try { fs.rmSync(cleanupDir, { recursive: true, force: true }); } catch { /* best effort */ }
       }
-      console.error("[Media] Processing error:", err);
+      flow.fail(err);
       res.status(500).json({ error: "Ошибка обработки файла" });
     }
-  });
+  }));
 });
 
 /* avatar upload */
 router.post("/upload/avatar", requireAuth, (req, res) => {
-  avatarUpload.single("avatar")(req, res, async (multerErr) => {
+  avatarUpload.single("avatar")(req, res, keepRequest(async (multerErr) => {
     if (multerErr) {
       const msg = multerErr.code === "LIMIT_FILE_SIZE"
         ? "Файл слишком большой (макс. 2 МБ)"
         : multerErr.message || "Ошибка загрузки";
-      console.log(`[Avatar] Upload rejected: ${msg}`);
       return res.status(400).json({ error: msg });
     }
 
@@ -241,7 +246,7 @@ router.post("/upload/avatar", requireAuth, (req, res) => {
     if (banCheck?.is_banned) return res.status(403).json({ error: "Вы забанены!" });
 
     const userId = req.session.user.id;
-    console.log(`[Avatar] Processing upload for ${userId}, ${req.file.size} bytes, ${req.file.mimetype}`);
+    const flow = startFlow(log, "avatar_upload", { bytes: req.file.size, mime: req.file.mimetype });
 
     try {
       const image = sharp(req.file.buffer);
@@ -254,6 +259,8 @@ router.post("/upload/avatar", requireAuth, (req, res) => {
       if (!meta.width || !meta.height || meta.width < AVATAR_MIN_DIM || meta.height < AVATAR_MIN_DIM) {
         return res.status(400).json({ error: `Минимальное разрешение: ${AVATAR_MIN_DIM}×${AVATAR_MIN_DIM}` });
       }
+
+      flow.step("validated", { width: meta.width, height: meta.height });
 
       const size = Math.min(meta.width, meta.height);
       const cropped = image
@@ -276,6 +283,7 @@ router.post("/upload/avatar", requireAuth, (req, res) => {
           .webp({ quality: 85 })
           .toFile(path.join(userDir, `${s}.webp`));
       }
+      flow.step("variants_written");
 
       const avatarUrl = `/api/v1/avatars/${userId}/256.webp?v=${version}`;
       await prisma.user.update({
@@ -284,7 +292,7 @@ router.post("/upload/avatar", requireAuth, (req, res) => {
       });
       req.session.user.avatar = avatarUrl;
 
-      console.log(`[Avatar] Upload complete for ${userId}: ${AVATAR_SIZES.join(", ")}px`);
+      flow.done();
       res.json({
         ok: true,
         avatar: avatarUrl,
@@ -293,10 +301,10 @@ router.post("/upload/avatar", requireAuth, (req, res) => {
         ),
       });
     } catch (err) {
-      console.error("[Avatar] Processing error:", err);
+      flow.fail(err);
       res.status(500).json({ error: "Ошибка обработки изображения" });
     }
-  });
+  }));
 });
 
 export default router;

@@ -30,7 +30,6 @@ router.post("/shouts/:id/like", requireAuth, asyncHandler(async (req, res) => {
 
   const likes = await prisma.shoutLike.count({ where: { shout_id: shoutId } });
 
-  console.log(`[Shouts] Like toggle on ${shoutId} by ${userId}: now ${likes} likes, isLiked=${!exists}`);
   broadcast("shout_like", { shoutId, likes, userId });
   res.json({ likes, isLiked: !exists });
 }));
@@ -59,7 +58,6 @@ router.post("/comments/:id/like", requireAuth, asyncHandler(async (req, res) => 
 
   const likes = await prisma.commentLike.count({ where: { comment_id: commentId } });
 
-  console.log(`[Comments] Like toggle on ${commentId} by ${userId}: now ${likes} likes, isLiked=${!exists}`);
   broadcast("comment_like", { commentId, likes, userId });
   res.json({ likes, isLiked: !exists });
 }));

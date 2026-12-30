@@ -14,8 +14,8 @@
  * The windows are the real constants: a preview that used a different window
  * would size a run nobody is going to perform.
  */
-import { runImageVariantExpiry } from "../jobs/image-variant-expiry.js";
-import { runVideoExpiry } from "../jobs/video-expiry.js";
+import { runImageVariantExpiry, summarize as summarizeImages } from "../jobs/image-variant-expiry.js";
+import { runVideoExpiry, summarize as summarizeVideos } from "../jobs/video-expiry.js";
 import { prisma } from "../db.js";
 
 const WHICH = new Set(process.argv.slice(2).filter((a) => !a.startsWith("-")));
@@ -27,9 +27,8 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  // Each run logs its own summarize() line, including the retained breakdown.
-  if (wants("image")) await runImageVariantExpiry({ dryRun: true });
-  if (wants("video")) await runVideoExpiry({ dryRun: true });
+  if (wants("image")) console.log(summarizeImages(await runImageVariantExpiry({ dryRun: true })));
+  if (wants("video")) console.log(summarizeVideos(await runVideoExpiry({ dryRun: true })));
 }
 
 main()

@@ -5,12 +5,15 @@
  */
 import crypto from "crypto";
 import { prisma } from "../../../db.js";
+import { createLogger } from "../../../logger.js";
 import { withPlayTx } from "../../play.js";
 import { EventError, formatWait } from "../../errors.js";
 import { dbClock } from "../../locks.js";
 import { EVENT_CURRENCY } from "../../rewards.js";
 import { milestones, topRewards } from "./config.js";
 import { rankingWhere, RANKING_ORDER } from "./awards.js";
+
+const log = createLogger("events");
 
 const TOP_TTL_MS = 15_000;
 const topCache = new Map();
@@ -129,5 +132,6 @@ export async function play(event, userId, idempotencyKey, randomInt) {
     return created;
   });
   if (!replayed) clearTopCache(event.id);
+  log.info({ flow: "event_play", step: "done", eventId: event.id, spinId: spin.id, points: spin.points, replayed }, "event_play done");
   return { result: resultOf(event, spin), replayed };
 }

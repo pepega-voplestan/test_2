@@ -1,6 +1,9 @@
 /** Read-only admin views over the points tables: «Очки» and «Ходы» (FR-045). */
 import { getModelByName } from "@adminjs/prisma";
 import { prisma } from "../../../db.js";
+import { createLogger } from "../../../logger.js";
+
+const log = createLogger("admin");
 
 const NAV = { name: "События", icon: "Gift" };
 const READ_ONLY = { new: { isAccessible: false }, edit: { isAccessible: false }, delete: { isAccessible: false }, bulkDelete: { isAccessible: false } };
@@ -15,7 +18,7 @@ async function decorateSpins(response) {
       r.params.outcome = byId.get(r.params.event)?.game_config?.source?.outcomes?.[r.params.outcome_index]?.label ?? "";
     }
   } catch (err) {
-    console.error("[Admin] Spin labels failed:", err);
+    log.error({ err }, "spin labels failed");
   }
   return response;
 }

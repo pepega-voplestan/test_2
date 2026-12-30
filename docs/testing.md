@@ -19,6 +19,7 @@ Run sequentially.
 - `setup.js` — globalSetup: requires `TEST_DATABASE_URL`; runs `prisma migrate reset --force` against PostgreSQL test DB; writes temp `.env.test`
 - `env.js` — setupFiles: loads `.env.test` into `process.env`
 - `helpers.js` — `getApp()` (lazy import), `request()` (supertest), `authenticatedAgent(user)` (session cookie), `cleanDb()` (keeps the system account «🛡️ Администрация», which comes from a migration), `disconnectDb()`
+- `log-capture.js` — `captureLogs()`: reads log lines off stdout. Logging is off under `NODE_ENV=test` and configured at import, so set another `NODE_ENV` and `vi.resetModules()` first
 - `fixtures/index.js` — `createUser()`, `createShout()`, `createComment()`, `createPoll()`, `createPollVote()`, `createIgnoredUser()`, `createSocial()`, and for events `createEvent()` (active now, points rules with `DEFAULT_REWARDS`), `createParticipant()` (unique `steam_id` from `nextSteamId()`, `profiles/` URL via `steamProfileUrl()`; also creates the score row), `setPoints()`, `createAward()`; `createNotification()` takes an optional `payload`. Users have `_rawPassword` for auth in tests.
 
 **Mocked in tests:** `email.js` (no-op), `sse.js` (no-op, prevents heartbeat leak), `admin.js` (no-op, skips AdminJS init)
@@ -27,7 +28,7 @@ Run sequentially.
 
 **Test suites:**
 - `unit/` — auth, admin, common, email, media, mentions, socials, sse, validation, app.setup; events: admin-events, event-award-transitions, event-eligibility, event-gate, event-points-mechanic, points-awards, admin-msk-time, steam-store-url
-- `integration/` — health, auth, shouts, comments, likes, announcements, notifications, feed, upload, users, polls, socials, gifs, ignored-users, index; events: `events-*.test.js` (play — incl. join validation and the shared-profile 409 —, choice, admin, concurrency — incl. score = sum of spins —, eligibility, notifications — payload with and without a loadable award, `path` null once hidden —, rate-limit, seed, sse-unaffected)
+- `integration/` — health, auth, shouts, comments, likes, announcements, notifications, feed, upload, users, polls, socials, gifs, ignored-users, index, logging (what is logged, and that emails, codes and query arguments never are); events: `events-*.test.js` (play — incl. join validation and the shared-profile 409 —, choice, admin, concurrency — incl. score = sum of spins —, eligibility, notifications — payload with and without a loadable award, `path` null once hidden —, rate-limit, seed, sse-unaffected)
 - **Eligibility cases** live in `specs/014-events-platform/contracts/eligibility-cases.json` and drive `unit/event-eligibility.test.js` (eligibility is checked by the API only; the worker no longer re-checks it). Add a case there, not in the test. The conditions are `registered_before` (strict timestamp compare against `users.created_at`; registering exactly at the cutoff is too late) and `min_shouts` (non-deleted shouts of any date), plus not banned.
 - **Points award cases** live in `specs/014-events-platform/contracts/points-awards-cases.json` (`cases` for the pure `assignAwards`, `database` for ranking/exclusions) and drive both `unit/points-awards.test.js` and the worker's `points-awards.test.ts`, so the API and worker copies of the calculation cannot drift. Add a case there, not in either test.
 
@@ -54,6 +55,8 @@ Vitest, no jsdom. `npm test` needs `TEST_DATABASE_URL` (same test DB as the API)
 - `event-phase.test.ts`, `points-awards.test.ts` (feature 014; helpers in `event-db.ts`) — award fixing, reruns as no-ops, nothing happening at `claim_ends_at`, and parity with the API's award calculation
 - `db-backup.test.ts` — `DATABASE_URL` → libpq env, pruning (never the newest, ignores `.partial`), and a real `pg_dump` round trip plus failure cleanup; the last two skip when `pg_dump` is not on `PATH`
 
+- `logger.test.ts` — job context on log lines, and one error line per failed job
+
 `notification-cleanup` is untested.
 
 ## Git Hooks (Husky)
@@ -73,5 +76,5 @@ Neither hook covers `workers/` — CI does.
 
 | Package | Config |
 |---------|--------|
-| `api/` | `@eslint/js` recommended; Node globals; `console.*` allowed; `_`-prefix unused vars |
+| `api/` | `@eslint/js` recommended; Node globals; `console.*` not linted, but see [Logging](logging.md); `_`-prefix unused vars |
 | `web/` | `typescript-eslint` recommended; `react-hooks` rules; `no-explicit-any` = warn; `_`-prefix unused vars |

@@ -111,10 +111,12 @@ jobs:
             COMPOSE_FILE="docker-compose.yml"
             NGINX_CONF="nginx.conf"
             NGINX_SERVICE="nginx"
+            ALLOY_SERVICE="alloy"
           else
             COMPOSE_FILE="docker-compose.dev.yml"
             NGINX_CONF="nginx-dev.conf"
             NGINX_SERVICE="nginx-dev"
+            ALLOY_SERVICE="alloy-dev"
           fi
 
           # Copy compose and nginx configs
@@ -123,6 +125,8 @@ jobs:
             $NGINX_CONF \
             media-nginx.conf \
             $DROPLET_USER@$DROPLET_HOST:/opt/vopli/
+          ssh $SSH_OPTS $DROPLET_USER@$DROPLET_HOST "mkdir -p /opt/vopli/alloy"
+          scp $SSH_OPTS alloy/config.alloy $DROPLET_USER@$DROPLET_HOST:/opt/vopli/alloy/
 
           # Pull images and restart
           ssh $SSH_OPTS $DROPLET_USER@$DROPLET_HOST "
@@ -132,6 +136,6 @@ jobs:
             cd /opt/vopli
             docker compose -f $COMPOSE_FILE pull
             docker compose -f $COMPOSE_FILE up -d --no-build --remove-orphans
-            docker compose -f $COMPOSE_FILE restart $NGINX_SERVICE
+            docker compose -f $COMPOSE_FILE restart $NGINX_SERVICE $ALLOY_SERVICE
             docker image prune -f
           "

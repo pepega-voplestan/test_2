@@ -42,6 +42,7 @@ make prod             # Docker production (ports 80/443)
 - **Prisma for all DB access** — raw SQL only for migrations or extreme edge cases
 - **Zod for all input validation** — schemas in `helpers/validation.js`, shared across routes
 - **Design-first, tests second** — design components for correctness and clarity on their own merits; never shape production code primarily for test convenience. A test-only seam is OK only if it doesn't compromise the design. *(Constitution v3.1.0 §VI)*
+- **Structured logs, two levels** — use `createLogger`/`startFlow`, never `console.*`; `info` or `error` only; never log emails, codes, logins, post or search text. Rules in [logging docs](docs/logging.md)
 - **Minimal, meaningful comments** — comments must be sparse and explain the non-obvious (WHY, invariants, gotchas); no comments that restate the code. Prefer self-explanatory names. *(Constitution v3.1.0 §VII)*
 
 ## Common Mistakes to Avoid
@@ -78,7 +79,8 @@ make prod             # Docker production (ports 80/443)
 | Add a new embed type | `web/components/ShoutCard.tsx` — `extractEmbeds()` |
 | Change gallery/attachment behavior | `web/hooks/useMediaAttachments.ts` (shared client state, both composers) + `api/src/helpers/attachments.js` (server-side enforcement, sole writer of `ShoutMedia`/`CommentMedia`) |
 | Add a new admin resource | `api/src/admin.js` |
-| Add a new background job | `workers/src/jobs/` + register in `workers/src/index.ts` (+ `queues.ts`, `scheduler.ts`) |
+| Change logging / log shipping | `api/src/logger.js` + `workers/src/logger.ts` (copies), `api/src/request-log.js`, `alloy/config.alloy`, `log_format` in `nginx*.conf` |
+| Add a new background job | `workers/src/jobs/` (create with `createJobWorker`) + register in `workers/src/index.ts` (+ `queues.ts`, `scheduler.ts`) |
 | Change which image variants are generated | `api/src/routes/upload.js` + `api/src/routes/gifs.js` (writers) + `api/src/helpers/media.js` — `buildMedia` (DTO) + `web/types.ts` |
 | Change media file reclamation | `workers/src/jobs/media-reclaim.ts` (unreachable/orphaned) + `image-variant-expiry.ts` / `video-expiry.ts` (age-based) + `workers/src/helpers/reclaim.ts` — `performReclaim` (crash-safe removal, sole deletion path) + `media-refs.ts` (what protects media) + `retention.ts` (the two age windows, constants not env) |
 | Change char counting logic | `api/src/helpers/common.js` + `web/tests/unit/effectiveLength.test.ts` |
@@ -94,6 +96,7 @@ make prod             # Docker production (ports 80/443)
 - [API](docs/api.md) — routes, endpoints, DB schema, SSE events, notifications, env vars, backend conventions
 - [Web](docs/web.md) — components, contexts, hooks, frontend conventions, mobile/iOS rules, architecture
 - [Testing](docs/testing.md) — test setup, fixtures, CI/CD, linting
+- [Logging](docs/logging.md) — what to log and how, request ids, breadcrumbs, nginx log, Grafana Cloud shipping and alerts
 - [Infrastructure](docs/infra.md) — Docker services, workers/jobs, backup/restore, known tech debt
 
 <!-- SPECKIT START -->

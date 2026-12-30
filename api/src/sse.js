@@ -6,6 +6,9 @@
  * becomes invalid (sign-out, expiry, ban) are reaped on the heartbeat cycle. */
 
 import { prisma } from "./db.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("sse");
 
 const clients = new Map(); // clientId → { res, userId, sid, sessionStore }
 let clientIdCounter = 0;
@@ -32,11 +35,8 @@ export function addClient(req, res) {
   const clientId = String(++clientIdCounter);
   clients.set(clientId, { res, userId, sid: req.sessionID, sessionStore: req.sessionStore });
 
-  console.log(`[SSE] Client connected: ${clientId} (user=${userId}), total=${clients.size}`);
-
   req.on("close", () => {
     clients.delete(clientId);
-    console.log(`[SSE] Client disconnected: ${clientId}, total=${clients.size}`);
   });
 }
 
@@ -92,7 +92,7 @@ export async function reapInvalidClients() {
     if (!valid) {
       try { client.res.end(); } catch { /* connection already gone */ }
       clients.delete(clientId);
-      console.log(`[SSE] Client reaped (session no longer valid): ${clientId}, total=${clients.size}`);
+      log.info({ userId: client.userId, clients: clients.size }, "stream closed: session no longer valid");
     }
   }
 }

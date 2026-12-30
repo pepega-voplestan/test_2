@@ -1,9 +1,16 @@
 import { PrismaClient } from "@prisma/client";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("db");
 
 export const prisma = new PrismaClient({
-  log: process.env.NODE_ENV === "development"
-    ? ["query", "info", "warn", "error"]
-    : ["warn", "error"],
+  // No colour codes or source excerpts in the log.
+  errorFormat: "minimal",
+  // Errors are not logged here: they are thrown, and logged where they are handled.
+  log: [
+    ...(process.env.NODE_ENV === "development" ? ["query"] : []),
+    { emit: "event", level: "warn" },
+  ],
 });
 
-console.log("[DB] Prisma Client initialized");
+prisma.$on("warn", (e) => log.info({ detail: e.message }, "prisma warning"));

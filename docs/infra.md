@@ -2,7 +2,7 @@
 
 ## Docker Services
 
-7 services per environment. Prod: nginx on 80/443. Local dev: port 3006. Dev volumes isolated (`-dev` suffix on all volume names).
+8 services per environment (local dev has no `alloy`). Prod: nginx on 80/443. Local dev: port 3006. Dev volumes isolated (`-dev` suffix on all volume names).
 
 | Service | Description |
 |---------|-------------|
@@ -12,6 +12,7 @@
 | `nginx` | Reverse proxy: `/api/*`→api, `/media/*`→media, `/admin`+`/workers` with HTTP basic auth, SPA fallback. SSE: buffering off, 24h timeout. Prod blocks `/api/docs`. |
 | `web-build` | One-shot React build → `webdist` shared volume |
 | `redis` | Redis 7 Alpine; snapshot every 60s if ≥1 key changed; also used for sessions |
+| `alloy` | Ships all container logs to Grafana Cloud; prod and dev droplets only. See [Logging](logging.md) |
 | `worker` | BullMQ jobs + Bull Board on port 3001; dev uses `tsx watch` |
 
 **Four compose files:**
@@ -27,8 +28,8 @@ TypeScript + BullMQ + Redis. Separate Docker container, connects to same Postgre
 ```
 workers/src/
 ├── index.ts        # Starts workers, scheduler, Bull Board on port 3001
-├── db.ts, redis.ts, queues.ts, scheduler.ts
-├── helpers/        # reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts, event-locks.ts, system-user.ts
+├── db.ts, redis.ts, queues.ts, scheduler.ts, logger.ts
+├── helpers/        # job-worker.ts (createJobWorker: job context + failure logging), reclaim.ts (shared removal mechanism), media-refs.ts, retention.ts, event-locks.ts, system-user.ts
 ├── mechanics/      # points.ts — TS copy of the points mechanic's award calculation (parity via contracts/points-awards-cases.json)
 ├── scripts/
 │   └── preview-expiry.ts   # dry-run entry point for both retention sweeps
@@ -81,7 +82,7 @@ Avatars are unaffected: they carry no `media` row and live on a separate volume 
 
 Reclaimed media disappears from API payloads rather than 404ing: `buildMedia` returns `undefined` once `media_meta.reclaimed.files` is true, and `buildGallery` filters it out and collapses to the single-media shape below two survivors. A restored post therefore comes back text-only.
 
-**Reporting.** Each run writes the same summary to three places — the worker log, `job.log` (Bull Board's *Logs* tab), and the processor's return value (Bull Board's *Return Value* tab):
+**Reporting.** Each run reports the same counters in three places — the worker log (as JSON fields of the `media_reclaim done` line, see [Logging](logging.md)), the processor's return value (Bull Board's *Return Value* tab), and `job.log` (Bull Board's *Logs* tab), formatted as:
 
 ```
 [media-reclaim] scanned=847 reclaimed=81 skipped=766 failed=0 freed=11.6MB

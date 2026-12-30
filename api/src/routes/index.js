@@ -1,6 +1,7 @@
 import { addClient } from "../sse.js";
 import { getRealtimeUserId } from "../auth.js";
 import { asyncHandler } from "../helpers/common.js";
+import { createLogger } from "../logger.js";
 import authRouter from "./auth.js";
 import shoutsRouter from "./shouts.js";
 import commentsRouter from "./comments.js";
@@ -15,6 +16,8 @@ import socialsRouter from "./socials.js";
 import searchRouter from "./search.js";
 import gifsRouter from "./gifs.js";
 import eventsRouter from "./events.js";
+
+const log = createLogger("steam");
 
 const steamCache = new Map();
 const STEAM_CACHE_TTL = 60 * 60 * 1000; // 1 hour
@@ -55,7 +58,7 @@ export function mountRoutes(app) {
       steamCache.set(appId, { data, ts: Date.now() });
       res.json(data);
     } catch (err) {
-      console.error(`[Steam] Proxy error for app ${appId}:`, err.message);
+      log.error({ err, appId }, "steam store request failed");
       res.status(502).json({ error: "Failed to fetch Steam data" });
     }
   });

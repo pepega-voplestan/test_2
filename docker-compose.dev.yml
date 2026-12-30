@@ -3,8 +3,15 @@ version: "3.8"
 # Dev droplet deployment — pre-built images from GHCR, no bind mounts.
 # Managed by CI: .github/workflows/docker.yml
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   postgres-dev:
+    logging: *logging
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -24,6 +31,7 @@ services:
       retries: 10
 
   redis-dev:
+    logging: *logging
     image: redis:7-alpine
     restart: unless-stopped
     command: redis-server --save 60 1 --loglevel warning
@@ -33,6 +41,7 @@ services:
       - vopli-dev
 
   api-dev:
+    logging: *logging
     image: ${IMAGE_PREFIX}/api:dev
     restart: unless-stopped
     environment:
@@ -71,6 +80,7 @@ services:
       start_period: 15s
 
   worker-dev:
+    logging: *logging
     image: ${IMAGE_PREFIX}/workers:dev
     restart: unless-stopped
     environment:
@@ -96,6 +106,7 @@ services:
       - vopli-dev
 
   media-dev:
+    logging: *logging
     image: nginx:alpine
     volumes:
       - media-dev:/media:ro
@@ -110,6 +121,7 @@ services:
       - vopli-dev
 
   nginx-dev:
+    logging: *logging
     image: nginx:alpine
     depends_on:
       - api-dev
@@ -126,10 +138,31 @@ services:
       - vopli-dev
 
   web-build-dev:
+    logging: *logging
     image: ${IMAGE_PREFIX}/web:dev
     volumes:
       - webdist-dev:/out
     command: sh -c "rm -rf /out/* && cp -r /app/dist/* /out/"
+    networks:
+      - vopli-dev
+
+  # Ships every container's log to Grafana Cloud.
+  alloy-dev:
+    logging: *logging
+    image: grafana/alloy:v1.23.0
+    restart: unless-stopped
+    command: run --disable-reporting --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    environment:
+      LOG_ENV: dev
+      GRAFANA_LOKI_URL: ${GRAFANA_LOKI_URL:-}
+      GRAFANA_LOKI_USER: ${GRAFANA_LOKI_USER:-}
+      GRAFANA_LOKI_TOKEN: ${GRAFANA_LOKI_TOKEN:-}
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      # Access to this socket is root on the host, `:ro` or not: keep the image pinned and publish no port.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # How far each log has been read, so that a restart neither repeats nor skips lines.
+      - alloy-data-dev:/var/lib/alloy/data
     networks:
       - vopli-dev
 
@@ -143,3 +176,4 @@ volumes:
   webdist-dev:
   media-dev:
   redis-data-dev:
+  alloy-data-dev:

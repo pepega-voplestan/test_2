@@ -5,13 +5,16 @@
  * awards_fixed_at, so a second run, or a missed minute caught up later, changes nothing
  * (FR-039). The API never depends on this having run: its phase checks use the dates.
  */
-import { Worker } from "bullmq";
+import type { Worker } from "bullmq";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../db.js";
-import { redisConnection } from "../redis.js";
+import { createJobWorker } from "../helpers/job-worker.js";
+import { createLogger, startFlow } from "../logger.js";
 import { SYSTEM_USER_ID } from "../helpers/system-user.js";
 import { lockEventFix, dbNow } from "../helpers/event-locks.js";
 import { computeAwards as pointsAwards } from "../mechanics/points.js";
+
+const log = createLogger("events");
 
 const TX = { timeout: 60_000, maxWait: 30_000 };
 
@@ -21,7 +24,7 @@ type Mechanic = (tx: Prisma.TransactionClient, event: { id: string; game_config:
 const MECHANICS: Record<string, Mechanic> = { points: pointsAwards };
 
 /** Fix one event's awards. Returns the number created, or null when skipped. */
-export async function fixAwards(prisma: PrismaClient, eventId: string): Promise<number | null> {
+export async function fixAwards(prisma: PrismaClient, eventId: string, onComputed?: (awards: number) => void): Promise<number | null> {
   return prisma.$transaction(async (tx) => {
     // Exclusive: every play holds this lock shared, so fixing waits for plays in flight at ends_at.
     await lockEventFix(tx, eventId);
@@ -33,6 +36,7 @@ export async function fixAwards(prisma: PrismaClient, eventId: string): Promise<
     const computeAwards = MECHANICS[event.mechanic];
     if (!computeAwards) throw new Error(`[event-phase] No award calculation for mechanic ${event.mechanic}`);
     const awards = await computeAwards(tx, event);
+    onComputed?.(awards.length);
     for (const { user_id, reward } of awards) {
       const award = await tx.eventAward.create({
         data: { event_id: eventId, user_id, reward: reward as Prisma.InputJsonValue, status: "pending_choice" },
@@ -52,20 +56,19 @@ export async function runEventPhase(prisma: PrismaClient, now: Date = new Date()
   const result = { fixed: 0, failed: 0 };
   // One event that fails must not hold back the others; it is retried next minute.
   for (const { id } of toFix) {
+    const flow = startFlow(log, "event_phase", { eventId: id });
     try {
-      const n = await fixAwards(prisma, id);
-      if (n != null) {
-        result.fixed++;
-        console.log(`[event-phase] Fixed ${n} award(s) for event ${id}`);
-      }
+      const n = await fixAwards(prisma, id, (awards) => flow.step("awards_computed", { awards }));
+      if (n != null) result.fixed++;
+      flow.done({ fixed: n != null });
     } catch (err) {
       result.failed++;
-      console.error(`[event-phase] Fixing awards failed for event ${id}:`, err);
+      flow.fail(err);
     }
   }
   return result;
 }
 
 export function createEventPhaseWorker(): Worker {
-  return new Worker("event-phase", () => runEventPhase(defaultPrisma), { connection: redisConnection });
+  return createJobWorker("event-phase", () => runEventPhase(defaultPrisma));
 }

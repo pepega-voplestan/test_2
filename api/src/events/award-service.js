@@ -4,6 +4,7 @@
  * after fixing: what is left after «Выбрать игру до» waits for the admin (FR-038).
  */
 import { prisma } from "../db.js";
+import { createLogger } from "../logger.js";
 import { getPhase, requirePhase } from "./gate.js";
 import { REASON_TEXT } from "./eligibility.js";
 import { assertTransition, canChoose } from "./award-transitions.js";
@@ -13,6 +14,12 @@ import { EventError } from "./errors.js";
 import { choiceFromStoreLink } from "./rewards.js";
 import { clearEventCache } from "./event-service.js";
 import { meDto, withSteamUniqueness } from "./participation-service.js";
+
+const log = createLogger("events");
+
+/** Call after the commit. `userId` on the line is whoever acted; the winner is `winnerId`. */
+const logAwardChange = (from, award) =>
+  log.info({ flow: "award_change", awardId: award.id, eventId: award.event_id, winnerId: award.user_id, from, to: award.status }, "award status changed");
 
 const TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
 const AWARD_INCLUDE = { event: true, participant: true };
@@ -36,6 +43,7 @@ export async function setChoice(userId, event, awardId, { app_url }) {
   const choice = choiceFromStoreLink(app_url);
   if (!choice) throw new EventError(400, "Нужна ссылка на страницу игры в магазине Steam", { field: "app_url" });
 
+  let from;
   const updated = await prisma.$transaction(async (tx) => {
     await lockParticipant(tx, event.id, userId);
     const { dbNow } = await dbClock(tx);
@@ -43,8 +51,10 @@ export async function setChoice(userId, event, awardId, { app_url }) {
     const current = await loadAward(tx, awardId);
     if (!canChoose(current.status, phase)) throw new EventError(409, "Изменить выбор уже нельзя");
     assertTransition(current.status, "chosen");
+    from = current.status;
     return tx.eventAward.update({ where: { id: awardId }, data: { status: "chosen", choice, reason: null } });
   }, TX_OPTIONS);
+  logAwardChange(from, updated);
   clearEventCache();
   return updated;
 }
@@ -54,14 +64,17 @@ export async function setChoice(userId, event, awardId, { app_url }) {
 /** Admin award changes work in any phase once awards are fixed; only «Отклонить» needs claiming. */
 async function adminAwardTx(awardId, fn) {
   const notifier = createNotifier();
+  let from;
   const result = await prisma.$transaction(async (tx) => {
     const award = await loadAward(tx, awardId);
     await lockParticipant(tx, award.event_id, award.user_id);
     const current = await loadAward(tx, awardId);
     if (!current.event.awards_fixed_at) throw new EventError(409, "Призы этого события ещё не зафиксированы");
+    from = current.status;
     const { dbNow } = await dbClock(tx);
     return fn(tx, current, notifier, dbNow);
   }, TX_OPTIONS);
+  logAwardChange(from, result);
   notifier.flush();
   clearEventCache();
   return result;
@@ -105,5 +118,6 @@ export async function changeSteamProfile(awardId, steam) {
     await lockParticipant(tx, award.event_id, award.user_id);
     return tx.eventParticipant.update({ where: { id: award.participant.id }, data: { steam_id: steam.steam_id } });
   });
+  log.info({ awardId, eventId: participant.event_id, participantUserId: participant.user_id, steamId: steam.steam_id }, "steam profile changed by admin");
   return meDto(participant);
 }

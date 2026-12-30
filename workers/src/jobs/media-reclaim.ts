@@ -1,8 +1,9 @@
-import { Worker } from "bullmq";
+import type { Worker } from "bullmq";
 import fs from "fs";
 import path from "path";
 import { prisma } from "../db.js";
-import { redisConnection } from "../redis.js";
+import { createJobWorker } from "../helpers/job-worker.js";
+import { createLogger, startFlow } from "../logger.js";
 import { classifyReferences, type RefDb } from "../helpers/media-refs.js";
 import {
   emptyResult,
@@ -12,6 +13,8 @@ import {
   type FileSystemLike,
   type ReclaimResult,
 } from "../helpers/reclaim.js";
+
+const log = createLogger("media");
 
 /**
  * Recurring reclaim of media files no display surface can reach (feature 008).
@@ -129,6 +132,7 @@ export async function runMediaReclaim(deps: Partial<MediaReclaimDeps> = {}): Pro
   result.cutoff = cutoff;
   const nowDate = new Date(now);
 
+  const flow = startFlow(log, "media_reclaim", { dryRun, cutoff });
   let cursor: string | undefined;
   for (;;) {
     const batch = await db.media.findMany({
@@ -148,7 +152,7 @@ export async function runMediaReclaim(deps: Partial<MediaReclaimDeps> = {}): Pro
       if (!meta) {
         result.failed++;
         result.retained.unreadableMeta++;
-        console.error(`[media-reclaim] Unparseable media_meta for ${m.id}`);
+        log.error({ mediaId: m.id }, "unparseable media_meta");
         continue;
       }
       if (meta.reclaimed?.files) {
@@ -203,28 +207,27 @@ export async function runMediaReclaim(deps: Partial<MediaReclaimDeps> = {}): Pro
         else result.reclaimedDeleted++;
         if (strays.length > 0) {
           result.strayFiles += strays.length;
-          console.error(`[media-reclaim] ${m.id}: could not remove ${strays.join(", ")}`);
+          log.error({ mediaId: m.id, files: strays }, "could not remove files");
         }
       } catch (e) {
         result.failed++;
-        console.error(`[media-reclaim] Failed for media ${m.id}:`, (e as Error).message);
+        log.error({ err: e, mediaId: m.id }, "reclaim failed for one file");
       }
     }
+    if (batch.length === batchSize) flow.step("batch", { scanned: result.scanned, reclaimed: result.reclaimed, failed: result.failed });
   }
 
   // Logged unconditionally: this job is triggered by hand as often as by cron,
   // and "it did nothing" must be distinguishable from "it never ran".
-  console.log(summarize(result));
+  flow.done({ ...result });
   if (result.strayFiles > 0) {
-    console.error(
-      `[media-reclaim] ${result.strayFiles} file(s) survived removal — is ${mediaDir} writable?`
-    );
+    log.error({ strayFiles: result.strayFiles, mediaDir }, "files survived removal, is the media volume writable?");
   }
   return result;
 }
 
 export function createMediaReclaimWorker(): Worker {
-  return new Worker(
+  return createJobWorker(
     "media-reclaim",
     async (job) => {
       const result = await runMediaReclaim();
@@ -236,7 +239,6 @@ export function createMediaReclaimWorker(): Worker {
         await job.log(`WARNING: ${result.strayFiles} file(s) survived removal — is the media volume writable?`);
       }
       return result;
-    },
-    { connection: redisConnection }
+    }
   );
 }

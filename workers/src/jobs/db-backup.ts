@@ -1,9 +1,12 @@
-import { Worker } from "bullmq";
+import type { Worker } from "bullmq";
 import { execFile } from "child_process";
 import { mkdir, readdir, rename, rm, stat } from "fs/promises";
 import path from "path";
 import { promisify } from "util";
-import { redisConnection } from "../redis.js";
+import { createJobWorker } from "../helpers/job-worker.js";
+import { createLogger, startFlow } from "../logger.js";
+
+const log = createLogger("backup");
 
 const run = promisify(execFile);
 
@@ -38,6 +41,7 @@ export function backupsToPrune(files: string[], keep: number): string[] {
 }
 
 export async function backupDatabase(databaseUrl: string, dir = BACKUP_DIR, keep = KEEP_BACKUPS): Promise<string> {
+  const flow = startFlow(log, "db_backup");
   await mkdir(dir, { recursive: true });
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   const finalPath = path.join(dir, `${PREFIX}${timestamp}${SUFFIX}`);
@@ -56,23 +60,21 @@ export async function backupDatabase(databaseUrl: string, dir = BACKUP_DIR, keep
   }
 
   const { size } = await stat(finalPath);
-  console.log(`[db-backup] Backup created: ${finalPath} (${size} bytes)`);
+  flow.step("dump_written", { file: finalPath, bytes: size });
 
-  for (const file of backupsToPrune(await readdir(dir), keep)) {
-    await rm(path.join(dir, file));
-    console.log(`[db-backup] Pruned old backup: ${file}`);
-  }
+  const pruned = backupsToPrune(await readdir(dir), keep);
+  for (const file of pruned) await rm(path.join(dir, file));
+  flow.done({ pruned });
   return finalPath;
 }
 
 export function createDbBackupWorker(): Worker {
-  return new Worker(
+  return createJobWorker(
     "db-backup",
     async () => {
       const url = process.env.DATABASE_URL;
       if (!url) throw new Error("[db-backup] DATABASE_URL is not set");
       await backupDatabase(url);
-    },
-    { connection: redisConnection }
+    }
   );
 }

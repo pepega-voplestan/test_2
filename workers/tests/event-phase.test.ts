@@ -99,13 +99,7 @@ describe("event-phase: fixing awards", () => {
     const broken = await endedEvent({ game_config: {} });
     const ok = await endedEvent({ rewards: REWARDS });
     for (const e of [broken, ok]) await participant(e.id, (await user()).id, { points: 600 });
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      expect(await runEventPhase(prisma)).toEqual({ fixed: 1, failed: 1 });
-      expect(logged).toHaveBeenCalledOnce();
-    } finally {
-      logged.mockRestore();
-    }
+    expect(await runEventPhase(prisma)).toEqual({ fixed: 1, failed: 1 });
     expect(await awardsOf(ok.id)).toHaveLength(1);
     expect((await prisma.event.findUnique({ where: { id: broken.id } }))!.awards_fixed_at).toBeNull();
   });

@@ -63,7 +63,6 @@ router.get("/notifications", requireAuth, asyncHandler(async (req, res) => {
   // If we got a full page, there may be more — return the cursor for the next request
   const nextCursor = rows.length === limit ? utcTimestamp(rows[rows.length - 1].created_at) : null;
 
-  console.log(`[Notifications] ${userId} fetched ${notifications.length} (cursor=${cursor ?? "none"})`);
   res.json({ notifications, nextCursor });
 }));
 

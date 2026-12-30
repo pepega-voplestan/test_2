@@ -1,12 +1,14 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { prisma } from "../db.js";
+import { createLogger } from "../logger.js";
 import { requireAuth } from "../auth.js";
 import { asyncHandler } from "../helpers/common.js";
 import { createSocialSchema, updateSocialSchema, socialTypeSchema } from "../helpers/validation.js";
 import { validateSocialUrl, normalizeSocialUrl, resolveSocialDisplay, preprocessSocialInput, ensureProtocol } from "../helpers/socials.js";
 
 const router = Router();
+const log = createLogger("socials");
 
 /** Build a social DTO from a DB row (display is pre-resolved and stored) */
 function toSocialDto(row) {
@@ -79,7 +81,7 @@ router.post("/users/:id/socials", requireAuth, asyncHandler(async (req, res) => 
     },
   });
 
-  console.log(`[Socials] Added ${type} for user ${userId} (display_name: ${display})`);
+  log.info({ type }, "social link added");
   res.status(201).json({ social: { type, url: finalUrl, display_name: display } });
 }));
 
@@ -133,7 +135,6 @@ router.put("/users/:id/socials/:type", requireAuth, asyncHandler(async (req, res
     data: { url: finalUrl, display_name: display, updated_at: new Date() },
   });
 
-  console.log(`[Socials] Updated ${type} for user ${userId} (display_name: ${display})`);
   res.json({ social: { type, url: finalUrl, display_name: display } });
 }));
 
@@ -159,7 +160,6 @@ router.delete("/users/:id/socials/:type", requireAuth, asyncHandler(async (req, 
 
   await prisma.social.delete({ where: { id: existing.id } });
 
-  console.log(`[Socials] Deleted ${type} for user ${userId}`);
   res.json({ ok: true });
 }));
 

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { prisma } from "../db.js";
+import { createLogger, startFlow } from "../logger.js";
 import { requireAuth } from "../auth.js";
 import { broadcast, broadcastToUser } from "../sse.js";
 import { asyncHandler, utcTimestamp, QUOTED_COMMENT_SELECT, buildCommentQuote } from "../helpers/common.js";
@@ -11,6 +12,7 @@ import { extractYouTubeId, fetchYouTubeMeta, buildMedia, buildGallery, isMediaRe
 import { attachMedia, resolveMediaIds, isMultiItemEligible, attachmentLimitMessage, reclaimedMediaMessage } from "../helpers/attachments.js";
 
 const router = Router();
+const log = createLogger("comments");
 
 
 /* reply (create comment) */
@@ -69,7 +71,7 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
     }
   }
 
-  let finalMediaId = null;
+  const flow = startFlow(log, "create_comment", { shoutId });
   let mediaDto = undefined;
   let galleryDto = undefined;
   let attachedIds = null;
@@ -106,7 +108,6 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
     const ordered = galleryIds.map((gid) => byId.get(gid));
 
     attachedIds = galleryIds;
-    finalMediaId = galleryIds[0];
     mediaDto = buildMedia(ordered[0]);
     galleryDto = buildGallery(ordered.map((m) => ({ media: m })));
   } else if (youtubeUrl) {
@@ -115,7 +116,8 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
       return res.status(400).json({ error: "Некорректная YouTube ссылка" });
     }
     const ytMeta = await fetchYouTubeMeta(videoId);
-    finalMediaId = crypto.randomUUID();
+    flow.step("youtube_fetched", { videoId });
+    const finalMediaId = crypto.randomUUID();
     await prisma.media.create({
       data: {
         id: finalMediaId,
@@ -133,7 +135,8 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
     const videoId = extractYouTubeId(content);
     if (videoId) {
       const ytMeta = await fetchYouTubeMeta(videoId);
-      finalMediaId = crypto.randomUUID();
+      flow.step("youtube_fetched", { videoId });
+      const finalMediaId = crypto.randomUUID();
       await prisma.media.create({
         data: {
           id: finalMediaId,
@@ -166,6 +169,7 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
       await attachMedia(tx, "comment", id, attachedIds);
     }
   });
+  flow.step("saved", { commentId: id, ...(attachedIds ? { mediaIds: attachedIds } : {}) });
 
   const comment = await prisma.comment.findUnique({
     where: { id },
@@ -197,7 +201,6 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
     ...(galleryDto ? { gallery: galleryDto } : {}),
   };
 
-  console.log(`[Comments] Comment ${id} on shout ${shoutId} by ${req.session.user.name}, media=${finalMediaId || "none"}`);
   // `shout` lets a listener that never loaded the shout (comments feed) quote it
   // and decide by its author/tag whether to show the comment at all.
   broadcast("new_comment", {
@@ -207,7 +210,9 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
     comment: commentDto,
     shout: buildShoutSummary(parent),
   });
+  flow.step("broadcast");
 
+  let notified = 0;
   const rawMentionedIds = extractMentionedUserIds(content, req.session.user.id);
   // If the shout is deleted, suppress all notifications to its author
   const shoutDeleted = !!parent.is_deleted;
@@ -264,7 +269,7 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
         snippet,
       });
     }
-    console.log(`[Comments] Sent mention notifications for comment ${id} to ${filteredMentionIds.length} user(s)`);
+    notified += filteredMentionIds.length;
   }
 
   // Notify shout author of the reply (skip if deleted, commenter is author, already mentioned, or ignoring actor)
@@ -293,7 +298,7 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
       timestamp: utcTimestamp(now),
       snippet,
     });
-    console.log(`[Comments] Sent reply notification for comment ${id} to shout author ${shoutAuthorId}`);
+    notified++;
   }
 
   // Notify the directly-quoted comment's author (always, regardless of @mention in text)
@@ -321,9 +326,10 @@ router.post("/shouts/:id/replies", requireAuth, asyncHandler(async (req, res) =>
       timestamp: utcTimestamp(now),
       snippet,
     });
-    console.log(`[Comments] Sent reply notification for comment ${id} to quoted comment author ${replyCommentAuthorId}`);
+    notified++;
   }
 
+  flow.done({ notified });
   res.json({
     ok: true,
     id,
@@ -407,7 +413,6 @@ router.put("/comments/:id", requireAuth, asyncHandler(async (req, res) => {
   const { content } = parsed.data;
   await prisma.comment.update({ where: { id: commentId }, data: { content } });
 
-  console.log(`[Comments] Edited comment ${commentId} by ${userId}`);
   // `quote` is this comment as its replies quote it, so their reply lines can follow the edit.
   broadcast("edit_comment", {
     shoutId: comment.shout_id,
@@ -432,7 +437,6 @@ router.delete("/comments/:id", requireAuth, asyncHandler(async (req, res) => {
 
   await prisma.comment.update({ where: { id: commentId }, data: { is_deleted: 1 } });
 
-  console.log(`[Comments] Soft-deleted comment ${commentId} by ${userId}`);
   broadcast("delete_comment", { shoutId: comment.shout_id, commentId, userId });
   res.json({ ok: true });
 }));

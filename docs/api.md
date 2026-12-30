@@ -10,6 +10,8 @@ api/src/
 ├── admin-dashboard.jsx # Custom AdminJS dashboard: analytics, timelines, top creators
 ├── swagger.js          # OpenAPI 3.0.3 spec (dev only, blocked in prod)
 ├── db.js               # Prisma client
+├── logger.js           # Structured logger, request context, startFlow breadcrumbs (see logging.md)
+├── request-log.js      # Request line + final error middleware
 ├── auth.js             # Password hashing, session auth utilities
 ├── email.js            # Email via nodemailer + Resend SMTP
 ├── sse.js              # SSE: client registry, broadcast, broadcastToUser, heartbeat
@@ -236,7 +238,7 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 | `ORIGINAL_QUALITY_MAX_BYTES` | `10485760` (10MB) | Max size for original-quality JPG/PNG uploads; also the media upload limit |
 | `ORIGINAL_QUALITY_WINDOW_HOURS` | `24` | Hours a JPG/PNG is served losslessly before auto-downgrade to WebP |
 | `AVATAR_PATH` | `/data/avatars` | Uploaded avatar directory (separate from media) |
-| `RESEND_API_KEY` | — | Resend key (API account emails only); falls back to console log if unset |
+| `RESEND_API_KEY` | — | Resend key (API account emails only); if unset no email is sent: outside production the code is logged instead, in production an error is |
 | `GIPHY_API_KEY` | — | Giphy key for the GIF picker (server-side only, never sent to the client) |
 | `STEAM_API_KEY` | — | Optional Steam Web API key (steamcommunity.com/dev/apikey) for resolving Steam nicknames in events; without it only the public XML profile is used. Wired in the three compose files and `.env.example` |
 | `EMAIL_FROM` | — | Sender address (e.g. `"Вопли <noreply@vopley.net>"`) |
@@ -246,6 +248,7 @@ PostgreSQL 16. Managed via Prisma. `prisma migrate deploy` on Docker startup. Al
 | `ADMIN_COOKIE_SECRET` | — | AdminJS session cookie (min 32 chars, required in production) |
 | `REDIS_HOST` | `redis` | Redis host (used for sessions + BullMQ) |
 | `REDIS_PORT` | `6379` | Redis port |
+| `GRAFANA_LOKI_URL` / `GRAFANA_LOKI_USER` / `GRAFANA_LOKI_TOKEN` | — | Log shipping by the `alloy` service (droplets only); see [Logging](logging.md) |
 | `WORKERS_PORT` | `3001` | Workers service port |
 | `BULL_BOARD_BASE_PATH` | `/workers` | Bull Board UI path |
 
@@ -285,7 +288,7 @@ address never receives an email or creates a `VerificationCode`.
 - Char limit: 400 effective chars; each newline costs 40 (`effectiveCharCount` helper)
 - Edit window: 60s after creation (`EDIT_WINDOW_MS` in `helpers/validation.js`); enforced by backend timestamp check, mirrored on frontend with countdown
 - Error responses: `{ error: "message" }`; graceful SIGTERM/SIGINT → Prisma disconnect
-- Request logging: `[API] METHOD /path` to stdout (skipped in test mode)
+- Logging: structured JSON via `logger.js`, never `console.*`; rules and helpers in [Logging](logging.md). Silent in test mode
 - Unused vars prefixed `_`
 - Shared helper functions belong in `helpers/` (e.g. `helpers/common.js`) — never duplicate a function across route or helper files; if it's needed in more than one place, extract it first
 

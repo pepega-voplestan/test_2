@@ -1,7 +1,8 @@
-import { Worker } from "bullmq";
+import type { Worker } from "bullmq";
 import fs from "fs";
 import { prisma } from "../db.js";
-import { redisConnection } from "../redis.js";
+import { createJobWorker } from "../helpers/job-worker.js";
+import { createLogger, startFlow } from "../logger.js";
 import { libraryMediaIds, type RefDb } from "../helpers/media-refs.js";
 import { DAY_MS, IMAGE_RETENTION_DAYS } from "../helpers/retention.js";
 import {
@@ -13,6 +14,8 @@ import {
   type FileSystemLike,
   type ReclaimResult,
 } from "../helpers/reclaim.js";
+
+const log = createLogger("media");
 
 /**
  * Age-based expiry of the full-size still-image variant (feature 011 US1).
@@ -117,6 +120,7 @@ export async function runImageVariantExpiry(
   };
   const nowDate = new Date(now);
 
+  const flow = startFlow(log, "image_expiry", { dryRun, cutoff, retentionDays });
   let cursor: string | undefined;
   for (;;) {
     const batch = await db.media.findMany({
@@ -139,7 +143,7 @@ export async function runImageVariantExpiry(
       if (!meta) {
         result.failed++;
         result.retained.unreadableMeta++;
-        console.error(`[image-variant-expiry] Unparseable media_meta for ${m.id}`);
+        log.error({ mediaId: m.id }, "unparseable media_meta");
         continue;
       }
       if (meta.reclaimed?.files) {
@@ -194,7 +198,7 @@ export async function runImageVariantExpiry(
         result.reclaimed++;
         if (strays.length > 0) {
           result.strayFiles += strays.length;
-          console.error(`[image-variant-expiry] ${m.id}: could not remove ${strays.join(", ")}`);
+          log.error({ mediaId: m.id, files: strays }, "could not remove files");
         }
       } catch (e) {
         result.failed++;
@@ -202,23 +206,22 @@ export async function runImageVariantExpiry(
         // throws out of performReclaim too, and counting that as a missing file
         // points the operator at the wrong system.
         if (e instanceof SurvivorMissingError) result.retained.noSurvivor++;
-        console.error(`[image-variant-expiry] Failed for media ${m.id}:`, (e as Error).message);
+        log.error({ err: e, mediaId: m.id }, "reclaim failed for one file");
       }
     }
+    if (batch.length === batchSize) flow.step("batch", { scanned: result.scanned, reclaimed: result.reclaimed, failed: result.failed });
   }
 
   // Unconditional: "it did nothing" must stay distinguishable from "it never ran".
-  console.log(summarize(result));
+  flow.done({ ...result });
   if (result.strayFiles > 0) {
-    console.error(
-      `[image-variant-expiry] ${result.strayFiles} file(s) survived removal — is ${mediaDir} writable?`
-    );
+    log.error({ strayFiles: result.strayFiles, mediaDir }, "files survived removal, is the media volume writable?");
   }
   return result;
 }
 
 export function createImageVariantExpiryWorker(): Worker {
-  return new Worker(
+  return createJobWorker(
     "image-variant-expiry",
     async (job) => {
       const result = await runImageVariantExpiry();
@@ -231,7 +234,6 @@ export function createImageVariantExpiryWorker(): Worker {
         );
       }
       return result;
-    },
-    { connection: redisConnection }
+    }
   );
 }

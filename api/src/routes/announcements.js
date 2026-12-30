@@ -1,10 +1,12 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { prisma } from "../db.js";
+import { createLogger } from "../logger.js";
 import { asyncHandler, utcTimestamp, ANNOUNCEMENTS_SECRET } from "../helpers/common.js";
 import { announcementSchema } from "../helpers/validation.js";
 
 const router = Router();
+const log = createLogger("announcements");
 
 /* GET all active announcement items, newest first */
 router.get("/announcements", asyncHandler(async (_req, res) => {
@@ -41,7 +43,7 @@ router.post("/announcements", asyncHandler(async (req, res) => {
     data: { id, title, content },
   });
 
-  console.log(`[Announcements] New item ${id}: "${title}"`);
+  log.info({ announcementId: id }, "announcement created");
   res.json({ ok: true, id });
 }));
 

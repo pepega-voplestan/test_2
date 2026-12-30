@@ -5,6 +5,9 @@
  * Called before the join or link-change transaction, never inside it: it is a network request.
  */
 import { EventError } from "./errors.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("events");
 
 const RESOLVE_TIMEOUT_MS = 5000;
 const RETRY_DELAY_MS = 700;
@@ -60,7 +63,7 @@ async function resolveWithWebApi(vanity, key) {
 
 // The message only: the Web API URL carries the key.
 function logFailure(source, vanity, err) {
-  console.warn(`[Events] Steam nickname lookup (${source}) failed for "${vanity}": ${err.message}${err.cause ? ` (${err.cause.code ?? err.cause.message})` : ""}`);
+  log.info({ source, vanity, cause: `${err.message}${err.cause ? ` (${err.cause.code ?? err.cause.message})` : ""}` }, "steam nickname lookup failed");
 }
 
 /** The public profile XML; a timeout, network error, 429 or 5xx is tried once more, after a pause. */

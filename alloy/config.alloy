@@ -1,0 +1,82 @@
+// Ships the containers' logs to Grafana Cloud (Loki). See docs/infra.md.
+
+// At info it reports every few seconds on web-build, which has always already exited.
+logging {
+	level = "warn"
+}
+
+discovery.docker "containers" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "10s"
+}
+
+// Labels are only service, env and level: each distinct value starts a separate stream in
+// Loki, so ids, IPs and paths stay in the line and are searched there.
+discovery.relabel "containers" {
+	targets = discovery.docker.containers.targets
+
+	// Compose services only, and not Alloy itself: a delivery error it logs would be one more line to deliver.
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		regex         = "|alloy|alloy-dev"
+		action        = "drop"
+	}
+
+	// The dev stack's services are named "api-dev" and so on; env already says which stack it is.
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		regex         = "(.+?)(?:-dev)?"
+		target_label  = "service"
+	}
+
+	rule {
+		replacement  = sys.env("LOG_ENV")
+		target_label = "env"
+	}
+}
+
+loki.source.docker "containers" {
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.containers.output
+	forward_to = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+	forward_to = [loki.write.grafana_cloud.receiver]
+
+	// The api, the worker and the nginx access log write JSON; everything else is passed on as text.
+	stage.json {
+		expressions = {level = ""}
+	}
+
+	stage.labels {
+		values = {level = ""}
+	}
+
+	// Our own code never logs an email, but Postgres prints the duplicate one when a unique key is violated.
+	stage.replace {
+		expression = "([\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+)"
+		replace    = "[email]"
+	}
+
+	// nginx's error log prints the whole request line, search text included.
+	stage.match {
+		selector = "{service=\"nginx\"} !~ \"^{\""
+
+		stage.replace {
+			expression = "(\\?[^\\s\"]*)"
+			replace    = ""
+		}
+	}
+}
+
+loki.write "grafana_cloud" {
+	endpoint {
+		url = sys.env("GRAFANA_LOKI_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_LOKI_USER")
+			password = sys.env("GRAFANA_LOKI_TOKEN")
+		}
+	}
+}

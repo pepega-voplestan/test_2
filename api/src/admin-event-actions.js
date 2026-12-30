@@ -4,6 +4,7 @@
  * them, and never let an error escape a handler (admin.js exits the process in production).
  */
 import { prisma } from "./db.js";
+import { createLogger } from "./logger.js";
 import { getMechanic } from "./events/mechanics/index.js";
 import { freezeConfig, getPhase, validateAfterStart, validateEventDates, validateReadiness } from "./events/gate.js";
 import { clearEventCache } from "./events/event-service.js";
@@ -18,6 +19,8 @@ import {
   eventSlugSchema, eventFrontendSchema, eventEligibilitySchema,
   adminReasonSchema, steamProfileBodySchema, ruErrorMap,
 } from "./helpers/validation.js";
+
+const log = createLogger("admin");
 
 const RU = { errorMap: ruErrorMap };
 
@@ -217,9 +220,13 @@ export const awardStatusOptions = () => Object.entries(STATUS_LABEL).map(([value
 const recordJson = (context) => context.record?.toJSON(context.currentAdmin);
 
 function errorNotice(err) {
-  if (err instanceof AdminFormError) return { message: Object.values(err.fieldErrors).join("; "), type: "error" };
-  if (err instanceof EventError) return { message: err.message, type: "error" };
-  console.error("[Admin] Event action failed:", err);
+  // AdminJS answers these with a 200, so the request line cannot carry the reason.
+  if (err instanceof EventError) {
+    const message = err instanceof AdminFormError ? Object.values(err.fieldErrors).join("; ") : err.message;
+    log.info({ reason: message }, "event action refused");
+    return { message, type: "error" };
+  }
+  log.error({ err }, "event action failed");
   return { message: "Не удалось выполнить действие", type: "error" };
 }
 
@@ -392,7 +399,7 @@ export async function decorateEvents(response) {
       r.params.phase = PHASE_LABEL[getPhase({ ...event, open_awards: openBy.get(r.params.id) ?? 0 }, new Date())] ?? "";
     }
   } catch (err) {
-    console.error("[Admin] Event phases failed:", err);
+    log.error({ err }, "event phases failed");
   }
   return response;
 }
@@ -409,7 +416,7 @@ export async function decorateAwards(response) {
       r.params.status_label = awardStatusLabel(r.params.status);
     }
   } catch (err) {
-    console.error("[Admin] Award markers failed:", err);
+    log.error({ err }, "award markers failed");
   }
   return response;
 }

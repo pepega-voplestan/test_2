@@ -1,6 +1,7 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { prisma } from "../db.js";
+import { createLogger, startFlow } from "../logger.js";
 import { requireAuth, hashPassword, verifyPassword } from "../auth.js";
 import { sendVerificationEmail } from "../email.js";
 import { asyncHandler, utcTimestamp, avatarFor } from "../helpers/common.js";
@@ -12,6 +13,7 @@ import { enrichFeed } from "../helpers/feed.js";
 import { SYSTEM_USER_ID } from "../helpers/system-user.js";
 
 const router = Router();
+const log = createLogger("profile");
 
 /* list users for mention autocomplete */
 router.get("/users/mentions", asyncHandler(async (_req, res) => {
@@ -29,8 +31,6 @@ router.get("/users/:id", asyncHandler(async (req, res) => {
   const profileId = req.params.id;
   const currentUserId = req.session?.user?.id ?? null;
   const isOwner = currentUserId === profileId;
-
-  console.log(`[Profile] Fetching profile ${profileId}, isOwner=${isOwner}`);
 
   const row = await prisma.user.findUnique({
     where: { id: profileId },
@@ -64,8 +64,6 @@ router.get("/users/:id/shouts", asyncHandler(async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit, 10) || 10, 50);
   const offset = parseInt(req.query.offset, 10) || 0;
 
-  console.log(`[Profile] Fetching shouts for user ${profileId}: limit=${limit}, offset=${offset}`);
-
   const topRaw = await prisma.shout.findMany({
     where: { user_id: profileId, parent_id: null, is_deleted: 0 },
     include: {
@@ -81,7 +79,6 @@ router.get("/users/:id/shouts", asyncHandler(async (req, res) => {
 
   const dto = await enrichFeed(top, currentUserId);
 
-  console.log(`[Profile] Returning ${dto.length} shouts for user ${profileId}, hasMore=${hasMore}`);
   res.json({ shouts: dto, hasMore });
 }));
 
@@ -105,7 +102,6 @@ router.put("/users/:id", requireAuth, asyncHandler(async (req, res) => {
   }
 
   const { username, avatar, currentPassword, newPassword, showNsfw, showPolitics } = parsed.data;
-  console.log(`[Profile] Update attempt for user ${currentUserId}`);
 
   if (newPassword) {
     if (!currentPassword) {
@@ -117,7 +113,6 @@ router.put("/users/:id", requireAuth, asyncHandler(async (req, res) => {
     });
     const ok = await verifyPassword(currentPassword, user.password_hash);
     if (!ok) {
-      console.log(`[Profile] Password change failed: wrong current password`);
       return res.status(400).json({ error: "Неверный текущий пароль" });
     }
     const newHash = await hashPassword(newPassword);
@@ -125,7 +120,7 @@ router.put("/users/:id", requireAuth, asyncHandler(async (req, res) => {
       where: { id: currentUserId },
       data: { password_hash: newHash },
     });
-    console.log(`[Profile] Password updated for ${currentUserId}`);
+    log.info("password changed");
   }
 
   if (username && username !== req.session.user.name) {
@@ -140,8 +135,8 @@ router.put("/users/:id", requireAuth, asyncHandler(async (req, res) => {
       where: { id: currentUserId },
       data: { username },
     });
+    log.info({ from: req.session.user.name, to: username }, "username changed");
     req.session.user.name = username;
-    console.log(`[Profile] Username updated to "${username}"`);
   }
 
   if (avatar !== undefined) {
@@ -151,7 +146,6 @@ router.put("/users/:id", requireAuth, asyncHandler(async (req, res) => {
       data: { avatar: newAvatar },
     });
     req.session.user.avatar = newAvatar;
-    console.log(`[Profile] Avatar updated`);
   }
 
   if (showNsfw !== undefined || showPolitics !== undefined) {
@@ -164,7 +158,6 @@ router.put("/users/:id", requireAuth, asyncHandler(async (req, res) => {
     });
     if (showNsfw !== undefined) req.session.user.showNsfw = showNsfw;
     if (showPolitics !== undefined) req.session.user.showPolitics = showPolitics;
-    console.log(`[Profile] Content preferences updated`);
   }
 
   const updated = await prisma.user.findUnique({
@@ -203,11 +196,10 @@ router.post("/users/:id/email/send-code", requireAuth, asyncHandler(async (req, 
   }
 
   const { email } = parsed.data;
-  console.log(`[Profile] Email change send-code for user ${currentUserId} → ${email}`);
 
   // Feature 007: reject non-whitelisted email domains before any code is sent.
   if (!isAllowedEmailDomain(email)) {
-    console.log(`[Profile] Email change blocked: domain not allowed for "${email}"`);
+    log.info({ emailDomain: email.split("@")[1] }, "email change refused: domain not allowed");
     return res.status(400).json({ error: "Этот почтовый сервис не поддерживается" });
   }
 
@@ -219,6 +211,8 @@ router.post("/users/:id/email/send-code", requireAuth, asyncHandler(async (req, 
   if (existsEmail) {
     return res.status(409).json({ error: "Этот email уже используется" });
   }
+
+  const flow = startFlow(log, "email_change");
 
   // Invalidate any existing unused codes for this purpose
   await prisma.verificationCode.updateMany({
@@ -234,15 +228,16 @@ router.post("/users/:id/email/send-code", requireAuth, asyncHandler(async (req, 
   await prisma.verificationCode.create({
     data: { id, email, code, purpose: "email_change", payload, expires_at },
   });
+  flow.step("code_created", { codeId: id });
 
   try {
     await sendVerificationEmail(email, code, "email_change");
   } catch (err) {
-    console.error(`[Profile] Failed to send email change code to ${email}:`, err.message);
+    flow.fail(err);
     return res.status(500).json({ error: err.message });
   }
 
-  console.log(`[Profile] Email change code sent to ${email} for user ${currentUserId}`);
+  flow.step("code_sent");
   res.json({ ok: true });
 }));
 
@@ -261,7 +256,6 @@ router.post("/users/:id/email/verify", requireAuth, asyncHandler(async (req, res
   }
 
   const { email, code } = parsed.data;
-  console.log(`[Profile] Email change verify for user ${currentUserId}, email=${email}`);
 
   const record = await prisma.verificationCode.findFirst({
     where: { email, purpose: "email_change", used: 0 },
@@ -277,6 +271,8 @@ router.post("/users/:id/email/verify", requireAuth, asyncHandler(async (req, res
   if (userId !== currentUserId) {
     return res.status(403).json({ error: "Код не принадлежит вашему аккаунту" });
   }
+
+  const flow = startFlow(log, "email_change", { codeId: record.id, attempt: record.attempts + 1 }, { resumed: true });
 
   // Check expiry
   const now = new Date();
@@ -309,6 +305,7 @@ router.post("/users/:id/email/verify", requireAuth, asyncHandler(async (req, res
 
   // Mark code as used
   await prisma.verificationCode.update({ where: { id: record.id }, data: { used: 1 } });
+  flow.step("code_checked");
 
   // Re-check uniqueness (race condition guard)
   const existsEmail = await prisma.user.findFirst({
@@ -325,7 +322,7 @@ router.post("/users/:id/email/verify", requireAuth, asyncHandler(async (req, res
     data: { email },
   });
 
-  console.log(`[Profile] Email updated to "${email}" for user ${currentUserId}`);
+  flow.done();
   res.json({ ok: true, email });
 }));
 

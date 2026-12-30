@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeAll } from "vitest";
+import { captureLogs } from "../log-capture.js";
 
 // vi.hoisted ensures mockEmailsSend is available inside the vi.mock factory,
 // which is hoisted above regular variable declarations.
@@ -40,11 +41,24 @@ describe("sendVerificationEmail — no API key configured", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("logs the code to console when no API key", async () => {
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    await sendVerificationEmail("bob@test.local", "999999", "register");
-    expect(spy).toHaveBeenCalledWith(expect.stringContaining("999999"));
-    spy.mockRestore();
+  it.each([
+    ["development", true],
+    ["production", false],
+  ])("with no API key, NODE_ENV=%s: the code is logged: %s, the address never", async (env, logged) => {
+    const saved = process.env.NODE_ENV;
+    process.env.NODE_ENV = env;
+    vi.resetModules();
+    const logs = captureLogs();
+    try {
+      const mod = await import("../../src/email.js");
+      await mod.sendVerificationEmail("bob@test.local", "999999", "register");
+      expect(logs.lines()).toHaveLength(1);
+      expect(logs.text().includes("999999")).toBe(logged);
+      expect(logs.text()).not.toContain("bob");
+    } finally {
+      logs.restore();
+      process.env.NODE_ENV = saved;
+    }
   });
 });
 

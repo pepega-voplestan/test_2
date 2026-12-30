@@ -1,8 +1,18 @@
 import "dotenv/config";
 import app from "./app.js";
 import { prisma } from "./db.js";
+import { createLogger } from "./logger.js";
 
-app.listen(3000, () => console.log(`[API] Server listening on :3000 (env=${process.env.NODE_ENV})`));
+const log = createLogger("server");
+
+for (const event of ["uncaughtException", "unhandledRejection"]) {
+  process.on(event, (err) => {
+    log.error({ err }, event);
+    process.exit(1);
+  });
+}
+
+app.listen(3000, () => log.info({ port: 3000, env: process.env.NODE_ENV }, "listening"));
 
 // ── Seed default settings ──
 async function seedSettings() {
@@ -11,14 +21,13 @@ async function seedSettings() {
     update: {},
     create: { key: "registration_open", value: "true" },
   });
-  console.log("[Settings] Default settings seeded");
 }
-seedSettings().catch((err) => console.error("[Settings] Seed error:", err));
+seedSettings().catch((err) => log.error({ err }, "seeding settings failed"));
 
 // Graceful shutdown — close Prisma connection
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, async () => {
-    console.log(`[API] ${signal} received, shutting down...`);
+    log.info({ signal }, "shutting down");
     await prisma.$disconnect();
     process.exit(0);
   });

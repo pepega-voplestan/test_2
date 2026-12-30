@@ -1,7 +1,14 @@
 version: "3.8"
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   postgres:
+    logging: *logging
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -21,6 +28,7 @@ services:
       retries: 10
 
   redis:
+    logging: *logging
     image: redis:7-alpine
     restart: unless-stopped
     command: redis-server --save 60 1 --loglevel warning
@@ -30,6 +38,7 @@ services:
       - vopli
 
   api:
+    logging: *logging
     image: ${IMAGE_PREFIX}/api:latest
     build:
       context: ./api
@@ -70,6 +79,7 @@ services:
       start_period: 15s
 
   worker:
+    logging: *logging
     image: ${IMAGE_PREFIX}/workers:latest
     build:
       context: .
@@ -102,6 +112,7 @@ services:
       - vopli
 
   media:
+    logging: *logging
     image: nginx:alpine
     volumes:
       - media:/media:ro
@@ -116,6 +127,7 @@ services:
       - vopli
 
   nginx:
+    logging: *logging
     image: nginx:alpine
     depends_on:
       - api
@@ -132,12 +144,33 @@ services:
       - vopli
 
   web-build:
+    logging: *logging
     image: ${IMAGE_PREFIX}/web:latest
     build:
       context: ./web
     volumes:
       - webdist:/out
     command: sh -c "rm -rf /out/* && cp -r /app/dist/* /out/"
+    networks:
+      - vopli
+
+  # Ships every container's log to Grafana Cloud.
+  alloy:
+    logging: *logging
+    image: grafana/alloy:v1.23.0
+    restart: unless-stopped
+    command: run --disable-reporting --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    environment:
+      LOG_ENV: prod
+      GRAFANA_LOKI_URL: ${GRAFANA_LOKI_URL:-}
+      GRAFANA_LOKI_USER: ${GRAFANA_LOKI_USER:-}
+      GRAFANA_LOKI_TOKEN: ${GRAFANA_LOKI_TOKEN:-}
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      # Access to this socket is root on the host, `:ro` or not: keep the image pinned and publish no port.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # How far each log has been read, so that a restart neither repeats nor skips lines.
+      - alloy-data:/var/lib/alloy/data
     networks:
       - vopli
 
@@ -151,3 +184,4 @@ volumes:
   webdist:
   media:
   redis-data:
+  alloy-data:

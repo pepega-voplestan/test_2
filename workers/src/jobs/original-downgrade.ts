@@ -1,8 +1,11 @@
-import { Worker } from "bullmq";
+import type { Worker } from "bullmq";
 import fs from "fs";
 import path from "path";
 import { prisma } from "../db.js";
-import { redisConnection } from "../redis.js";
+import { createJobWorker } from "../helpers/job-worker.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("media");
 
 const WINDOW_HOURS = Number(process.env.ORIGINAL_QUALITY_WINDOW_HOURS) || 24;
 const MEDIA_DIR = process.env.MEDIA_PATH || "/media";
@@ -151,24 +154,21 @@ export async function runOriginalDowngrade(deps: Partial<DowngradeDeps> = {}): P
     } catch (e) {
       result.failed++;
       // Leave converted=false and the original intact; the next sweep retries (FR-009).
-      console.error(`[original-downgrade] Failed for media ${m.id}:`, (e as Error).message);
+      log.error({ err: e, mediaId: m.id }, "original downgrade failed for one file");
     }
   }
 
   if (result.scanned > 0) {
-    console.log(
-      `[original-downgrade] scanned=${result.scanned} converted=${result.converted} skipped=${result.skipped} failed=${result.failed}`
-    );
+    log.info({ flow: "original_downgrade", step: "done", ...result }, "original_downgrade done");
   }
   return result;
 }
 
 export function createOriginalDowngradeWorker(): Worker {
-  return new Worker(
+  return createJobWorker(
     "original-downgrade",
     async () => {
       await runOriginalDowngrade();
-    },
-    { connection: redisConnection }
+    }
   );
 }

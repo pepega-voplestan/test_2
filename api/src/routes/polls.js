@@ -80,7 +80,6 @@ router.post("/polls/:pollId/vote", requireAuth, asyncHandler(async (req, res) =>
   });
   const totalVoters = new Set(allVotes.map(v => v.user_id)).size;
 
-  console.log(`[Polls] Vote on poll ${pollId} by ${userId}`);
   broadcast("poll_update", { pollId, options: optionsPayload, totalVoters });
 
   res.json({

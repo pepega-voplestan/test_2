@@ -2,24 +2,21 @@ import express from "express";
 import session from "express-session";
 import rateLimit from "express-rate-limit";
 import { mountRoutes } from "./routes/index.js";
+import { createLogger } from "./logger.js";
+import { requestLog, errorHandler } from "./request-log.js";
 import { createEventLimiter, EVENT_WRITE_PATH } from "./events/rate-limit.js";
 
 const isTest = process.env.NODE_ENV === "test";
 const isProd = process.env.NODE_ENV === "production";
 
+const log = createLogger("server");
+
 const app = express();
 app.set("trust proxy", 1);
+app.use(requestLog);
 // AdminJS parses its own bodies and refuses a request already parsed (WrongArgumentError).
 const jsonParser = express.json({ limit: "50kb" });
 app.use((req, res, next) => (req.path.startsWith("/admin") ? next() : jsonParser(req, res, next)));
-
-// Request logging middleware (skip in test)
-if (!isTest) {
-  app.use((req, _res, next) => {
-    console.log(`[API] ${req.method} ${req.url}`);
-    next();
-  });
-}
 
 // ── AdminJS admin panel (skip in test) ──
 if (!isTest) {
@@ -31,14 +28,10 @@ if (!isTest) {
     const { admin, adminRouter, adminAssets } = await setupAdmin();
     app.use(`${admin.options.rootPath}/custom`, adminAssets);
     app.use(admin.options.rootPath, adminRouter);
-    console.log(`[API] Admin panel available at ${admin.options.rootPath}`);
   } catch (err) {
-    console.error("[API] Failed to set up admin panel:", err.message);
-    if (isProd) {
-      console.error("[API] Admin panel is required in production. Exiting.");
-      process.exit(1);
-    }
-    console.error("[API] Server will continue without admin panel in dev mode.");
+    log.error({ err, exiting: isProd }, "admin panel setup failed");
+    // Required in production; elsewhere the server runs without it.
+    if (isProd) process.exit(1);
   }
 }
 
@@ -113,7 +106,6 @@ if (!isProd && !isTest) {
   const swaggerUi = (await import("swagger-ui-express")).default;
   const { swaggerSpec } = await import("./swagger.js");
   app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
-  console.log("[API] Swagger UI available at /api/docs");
 }
 
 // In dev, serve media files directly
@@ -130,5 +122,6 @@ if (!isProd && !isTest) {
 }
 
 mountRoutes(app);
+app.use(errorHandler);
 
 export default app;

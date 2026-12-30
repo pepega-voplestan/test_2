@@ -6,11 +6,14 @@ import express from "express";
 import { Database, Resource, getModelByName } from "@adminjs/prisma";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
+import { createLogger } from "./logger.js";
 import { getClientStats, broadcast } from "./sse.js";
 import { verifyPassword } from "./auth.js";
 import { eventResources, EVENT_TRANSLATIONS } from "./admin-event-resources.js";
 
 AdminJS.registerAdapter({ Database, Resource });
+
+const log = createLogger("admin");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const componentLoader = new ComponentLoader();
@@ -59,7 +62,7 @@ async function getSessionStats() {
     }
     return { total, unique: userIds.size };
   } catch (err) {
-    console.error("[Admin] Session stats error:", err.message);
+    log.error({ err }, "session stats failed");
     return null;
   }
 }
@@ -184,7 +187,7 @@ export async function setupAdmin() {
                       where: { user_id: userId, is_deleted: 0 },
                       data: { is_deleted: 2 },
                     });
-                    console.log(`[Admin] Banned user ${userId}: hid ${shouts} shouts, ${comments} comments`);
+                    log.info({ targetUserId: userId, shouts, comments }, "user banned, content hidden");
                   } else if (isBanned === 0 && prev === 1) {
                     // UNBANNED: restore only ban-deleted content (is_deleted = 2)
                     const { count: shouts } = await prisma.shout.updateMany({
@@ -195,7 +198,7 @@ export async function setupAdmin() {
                       where: { user_id: userId, is_deleted: 2 },
                       data: { is_deleted: 0 },
                     });
-                    console.log(`[Admin] Unbanned user ${userId}: restored ${shouts} shouts, ${comments} comments`);
+                    log.info({ targetUserId: userId, shouts, comments }, "user unbanned, content restored");
                   }
                 }
                 return response;
@@ -536,10 +539,9 @@ export async function setupAdmin() {
     admin,
     {
       authenticate: async (email, password) => {
-        if (email !== ADMIN_EMAIL) return null;
-        const valid = await verifyPassword(password, ADMIN_PASSWORD_HASH);
+        const valid = email === ADMIN_EMAIL && (await verifyPassword(password, ADMIN_PASSWORD_HASH));
+        log.info(valid ? "admin login" : "admin login refused");
         if (!valid) return null;
-        console.log(`[Admin] Login: ${email}`);
         return { email };
       },
       cookieName: "adminjs",

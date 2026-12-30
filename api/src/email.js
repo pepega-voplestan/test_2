@@ -1,4 +1,7 @@
 import { Resend } from "resend";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("email");
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY;
 const EMAIL_FROM = process.env.EMAIL_FROM;
@@ -7,9 +10,6 @@ let resend = null;
 
 if (RESEND_API_KEY) {
   resend = new Resend(RESEND_API_KEY);
-  console.log("[Email] Resend client configured");
-} else {
-  console.warn("[Email] RESEND_API_KEY not set — emails will be logged to console only");
 }
 
 /**
@@ -60,7 +60,9 @@ export async function sendVerificationEmail(to, code, purpose) {
   `;
 
   if (!resend) {
-    console.log(`[Email] (no API key) Would send to ${to}: [${purpose}] code=${code}`);
+    // Local development reads the code from the log; in production the log leaves the server.
+    if (process.env.NODE_ENV === "production") log.error({ purpose }, "email not sent: RESEND_API_KEY is not set");
+    else log.info({ purpose }, `email not sent: RESEND_API_KEY is not set, the code is ${code}`);
     return;
   }
 
@@ -73,9 +75,6 @@ export async function sendVerificationEmail(to, code, purpose) {
   });
 
   if (error) {
-    console.error(`[Email] Failed to send to ${to}:`, error.message);
     throw new Error("Не удалось отправить письмо. Попробуйте позже.", { cause: error });
   }
-
-  console.log(`[Email] Sent ${purpose} code to ${to}`);
 }

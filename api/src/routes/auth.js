@@ -1,6 +1,7 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { prisma } from "../db.js";
+import { createLogger, startFlow } from "../logger.js";
 import { hashPassword, verifyPassword } from "../auth.js";
 import { sendVerificationEmail } from "../email.js";
 import { asyncHandler, avatarFor } from "../helpers/common.js";
@@ -11,6 +12,7 @@ import {
 } from "../helpers/validation.js";
 
 const router = Router();
+const log = createLogger("auth");
 
 /* register step 1: send verification code */
 router.post("/auth/register/send-code", asyncHandler(async (req, res) => {
@@ -30,11 +32,10 @@ router.post("/auth/register/send-code", asyncHandler(async (req, res) => {
   }
 
   const { username, password, email } = parsed.data;
-  console.log(`[Auth] Register send-code attempt: ${username} (${email})`);
 
   // Feature 007: reject non-whitelisted email domains before any code is sent.
   if (!isAllowedEmailDomain(email)) {
-    console.log(`[Auth] Register blocked: email domain not allowed for "${email}"`);
+    log.info({ emailDomain: email.split("@")[1] }, "registration refused: email domain not allowed");
     return res.status(400).json({ error: "Регистрация доступна только для адресов популярных почтовых сервисов" });
   }
 
@@ -43,7 +44,6 @@ router.post("/auth/register/send-code", asyncHandler(async (req, res) => {
     select: { id: true },
   });
   if (existsUser) {
-    console.log(`[Auth] Register failed: username "${username}" taken`);
     return res.status(409).json({ error: "Это имя пользователя уже занято" });
   }
 
@@ -52,9 +52,10 @@ router.post("/auth/register/send-code", asyncHandler(async (req, res) => {
     select: { id: true },
   });
   if (existsEmail) {
-    console.log(`[Auth] Register failed: email "${email}" taken`);
     return res.status(409).json({ error: "Этот email уже используется" });
   }
+
+  const flow = startFlow(log, "register");
 
   // Invalidate any existing unused codes for this email + purpose
   await prisma.verificationCode.updateMany({
@@ -72,15 +73,17 @@ router.post("/auth/register/send-code", asyncHandler(async (req, res) => {
   await prisma.verificationCode.create({
     data: { id, email, code, purpose: "register", payload, expires_at },
   });
+  // The code's id ties this request to the later one that verifies it.
+  flow.step("code_created", { codeId: id });
 
   try {
     await sendVerificationEmail(email, code, "register");
   } catch (err) {
-    console.error(`[Auth] Failed to send registration code to ${email}:`, err.message);
+    flow.fail(err);
     return res.status(500).json({ error: err.message });
   }
 
-  console.log(`[Auth] Registration code sent to ${email} for user "${username}"`);
+  flow.step("code_sent");
   res.json({ ok: true });
 }));
 
@@ -97,7 +100,6 @@ router.post("/auth/register/verify", asyncHandler(async (req, res) => {
   }
 
   const { email, code } = parsed.data;
-  console.log(`[Auth] Register verify attempt for ${email}`);
 
   const record = await prisma.verificationCode.findFirst({
     where: { email, purpose: "register", used: 0 },
@@ -107,6 +109,7 @@ router.post("/auth/register/verify", asyncHandler(async (req, res) => {
   if (!record) {
     return res.status(400).json({ error: "Код не найден. Запросите новый код" });
   }
+  const flow = startFlow(log, "register", { codeId: record.id, attempt: record.attempts + 1 }, { resumed: true });
 
   // Check expiry
   const now = new Date();
@@ -148,6 +151,7 @@ router.post("/auth/register/verify", asyncHandler(async (req, res) => {
     where: { id: record.id },
     data: { used: 1 },
   });
+  flow.step("code_checked");
 
   // Create user from stored payload
   const { username, password_hash, avatar } = JSON.parse(record.payload);
@@ -174,7 +178,7 @@ router.post("/auth/register/verify", asyncHandler(async (req, res) => {
   });
 
   req.session.user = { id: userId, name: username, avatar, showNsfw: false, showPolitics: false, mediaAllowed: true };
-  console.log(`[Auth] Registered new user: ${username} (${userId})`);
+  flow.done({ userId });
   res.json({ ok: true, user: req.session.user });
 }));
 
@@ -191,17 +195,17 @@ router.post("/auth/login", asyncHandler(async (req, res) => {
   });
 
   if (!user) {
-    console.log(`[Auth] Login failed: "${login}" not found`);
+    log.info("login refused: no such user");
     return res.status(401).json({ error: "Неверное имя пользователя или пароль" });
   }
   if (user.is_banned) {
-    console.log(`[Auth] Login blocked: user "${user.username}" is banned`);
+    log.info({ userId: user.id }, "login refused: banned");
     return res.status(403).json({ error: "Аккаунт заблокирован" });
   }
 
   const ok = await verifyPassword(password, user.password_hash);
   if (!ok) {
-    console.log(`[Auth] Login failed: wrong password for "${user.username}"`);
+    log.info({ userId: user.id }, "login refused: wrong password");
     return res.status(401).json({ error: "Неверное имя пользователя или пароль" });
   }
 
@@ -214,14 +218,13 @@ router.post("/auth/login", asyncHandler(async (req, res) => {
     mediaAllowed: !!user.is_media_allowed,
   };
 
-  console.log(`[Auth] Login success: ${user.username} (${user.id})`);
   res.json({ ok: true, user: req.session.user });
 }));
 
 /* logout */
 router.post("/auth/logout", (req, res) => {
-  const userName = req.session?.user?.name || "unknown";
-  console.log(`[Auth] Logout: ${userName}`);
+  // Before the session goes, or the request line would not know who it was.
+  log.info("logout");
   req.session.destroy(() => res.json({ ok: true }));
 });
 
@@ -233,7 +236,6 @@ router.post("/auth/forgot-password/send-code", asyncHandler(async (req, res) => 
   }
 
   const { email } = parsed.data;
-  console.log(`[Auth] Forgot-password send-code for ${email}`);
 
   const user = await prisma.user.findUnique({
     where: { email },
@@ -241,9 +243,11 @@ router.post("/auth/forgot-password/send-code", asyncHandler(async (req, res) => 
   });
   if (!user) {
     // Don't reveal whether email exists — still return ok
-    console.log(`[Auth] Forgot-password: email "${email}" not found (silent ok)`);
+    log.info("password reset requested for an unknown email");
     return res.json({ ok: true });
   }
+
+  const flow = startFlow(log, "password_reset", { userId: user.id });
 
   // Invalidate any existing unused codes for this email + purpose
   await prisma.verificationCode.updateMany({
@@ -262,15 +266,16 @@ router.post("/auth/forgot-password/send-code", asyncHandler(async (req, res) => 
       expires_at,
     },
   });
+  flow.step("code_created", { codeId: id });
 
   try {
     await sendVerificationEmail(email, code, "reset");
   } catch (err) {
-    console.error(`[Auth] Failed to send reset code to ${email}:`, err.message);
+    flow.fail(err);
     return res.status(500).json({ error: err.message });
   }
 
-  console.log(`[Auth] Reset code sent to ${email}`);
+  flow.step("code_sent");
   res.json({ ok: true });
 }));
 
@@ -285,7 +290,6 @@ router.post("/auth/forgot-password/reset", asyncHandler(async (req, res) => {
   }
 
   const { email, code, newPassword } = parsed.data;
-  console.log(`[Auth] Forgot-password reset attempt for ${email}`);
 
   const record = await prisma.verificationCode.findFirst({
     where: { email, purpose: "reset", used: 0 },
@@ -295,6 +299,7 @@ router.post("/auth/forgot-password/reset", asyncHandler(async (req, res) => {
   if (!record) {
     return res.status(400).json({ error: "Код не найден. Запросите новый код" });
   }
+  const flow = startFlow(log, "password_reset", { codeId: record.id, attempt: record.attempts + 1 }, { resumed: true });
 
   // Check expiry
   const now = new Date();
@@ -339,6 +344,7 @@ router.post("/auth/forgot-password/reset", asyncHandler(async (req, res) => {
 
   // Get user and update password
   const { userId } = JSON.parse(record.payload);
+  flow.step("code_checked", { userId });
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { id: true, username: true, avatar: true, is_banned: true, show_nsfw: true, show_politics: true, is_media_allowed: true },
@@ -358,7 +364,7 @@ router.post("/auth/forgot-password/reset", asyncHandler(async (req, res) => {
 
   // Auto-login
   req.session.user = { id: user.id, name: user.username, avatar: user.avatar, showNsfw: !!user.show_nsfw, showPolitics: !!user.show_politics, mediaAllowed: !!user.is_media_allowed };
-  console.log(`[Auth] Password reset and auto-login: ${user.username} (${user.id})`);
+  flow.done();
   res.json({ ok: true, user: req.session.user });
 }));
 

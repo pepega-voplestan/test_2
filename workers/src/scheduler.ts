@@ -59,6 +59,4 @@ export async function registerScheduledJobs(): Promise<void> {
 
   // Events platform: award fixing / forfeit, and the email outbox — every minute.
   await eventPhaseQueue.upsertJobScheduler("event-phase-tick", { pattern: "* * * * *" }, { name: "run", data: {} });
-
-  console.log("[Scheduler] Registered scheduled jobs");
 }

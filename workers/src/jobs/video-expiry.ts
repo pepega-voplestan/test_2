@@ -1,7 +1,8 @@
-import { Worker } from "bullmq";
+import type { Worker } from "bullmq";
 import fs from "fs";
 import { prisma } from "../db.js";
-import { redisConnection } from "../redis.js";
+import { createJobWorker } from "../helpers/job-worker.js";
+import { createLogger, startFlow } from "../logger.js";
 import { DAY_MS, VIDEO_RETENTION_DAYS } from "../helpers/retention.js";
 import {
   emptyResult,
@@ -11,6 +12,8 @@ import {
   type FileSystemLike,
   type ReclaimResult,
 } from "../helpers/reclaim.js";
+
+const log = createLogger("media");
 
 /**
  * Age-based expiry of uploaded video files (feature 011 US2).
@@ -90,6 +93,7 @@ export async function runVideoExpiry(deps: Partial<VideoExpiryDeps> = {}): Promi
   };
   const nowDate = new Date(now);
 
+  const flow = startFlow(log, "video_expiry", { dryRun, cutoff, retentionDays });
   let cursor: string | undefined;
   for (;;) {
     const batch = await db.media.findMany({
@@ -109,7 +113,7 @@ export async function runVideoExpiry(deps: Partial<VideoExpiryDeps> = {}): Promi
       if (!meta) {
         result.failed++;
         result.retained.unreadableMeta++;
-        console.error(`[video-expiry] Unparseable media_meta for ${m.id}`);
+        log.error({ mediaId: m.id }, "unparseable media_meta");
         continue;
       }
       if (meta.reclaimed?.files) {
@@ -145,24 +149,25 @@ export async function runVideoExpiry(deps: Partial<VideoExpiryDeps> = {}): Promi
         result.reclaimed++;
         if (strays.length > 0) {
           result.strayFiles += strays.length;
-          console.error(`[video-expiry] ${m.id}: could not remove ${strays.join(", ")}`);
+          log.error({ mediaId: m.id, files: strays }, "could not remove files");
         }
       } catch (e) {
         result.failed++;
-        console.error(`[video-expiry] Failed for media ${m.id}:`, (e as Error).message);
+        log.error({ err: e, mediaId: m.id }, "reclaim failed for one file");
       }
     }
+    if (batch.length === batchSize) flow.step("batch", { scanned: result.scanned, reclaimed: result.reclaimed, failed: result.failed });
   }
 
-  console.log(summarize(result));
+  flow.done({ ...result });
   if (result.strayFiles > 0) {
-    console.error(`[video-expiry] ${result.strayFiles} file(s) survived removal — is ${mediaDir} writable?`);
+    log.error({ strayFiles: result.strayFiles, mediaDir }, "files survived removal, is the media volume writable?");
   }
   return result;
 }
 
 export function createVideoExpiryWorker(): Worker {
-  return new Worker(
+  return createJobWorker(
     "video-expiry",
     async (job) => {
       const result = await runVideoExpiry();
@@ -173,7 +178,6 @@ export function createVideoExpiryWorker(): Worker {
         );
       }
       return result;
-    },
-    { connection: redisConnection }
+    }
   );
 }

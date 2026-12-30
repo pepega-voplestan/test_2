@@ -1,6 +1,7 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { prisma } from "../db.js";
+import { createLogger, startFlow } from "../logger.js";
 import { requireAuth } from "../auth.js";
 import { broadcast, broadcastToUser } from "../sse.js";
 import { extractMentionedUserIds, buildSnippet } from "../helpers/mentions.js";
@@ -11,6 +12,7 @@ import { enrichFeed } from "../helpers/feed.js";
 import { attachMedia, resolveMediaIds, isMultiItemEligible, attachmentLimitMessage, reclaimedMediaMessage } from "../helpers/attachments.js";
 
 const router = Router();
+const log = createLogger("shouts");
 
 /* get shouts */
 router.get("/shouts", asyncHandler(async (req, res) => {
@@ -22,7 +24,6 @@ router.get("/shouts", asyncHandler(async (req, res) => {
   if (sortBy === "popular") {
     const offset = parseInt(req.query.offset, 10) || 0;
     const popularSort = req.query.popularSort || "likes"; // "likes" | "comments"
-    console.log(`[Shouts] Fetching popular shouts: limit=${limit}, offset=${offset}, sort=${popularSort}, user=${currentUserId || "anon"}`);
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const orderBy = popularSort === "comments"
       ? [{ comments: { _count: "desc" } }, { created_at: "desc" }]
@@ -43,7 +44,6 @@ router.get("/shouts", asyncHandler(async (req, res) => {
   } else {
     // Cursor-based pagination for "new" tab — stable under list mutations
     const cursor = req.query.cursor || null; // created_at of last seen shout
-    console.log(`[Shouts] Fetching new shouts: limit=${limit}, cursor=${cursor || "none"}, user=${currentUserId || "anon"}`);
     // On first page (no cursor), fetch fixed shouts separately so they always appear at the top
     let fixedShouts = [];
     if (!cursor) {
@@ -83,7 +83,6 @@ router.get("/shouts", asyncHandler(async (req, res) => {
 
   const dto = await enrichFeed(top, currentUserId);
 
-  console.log(`[Shouts] Returning ${dto.length} shouts, hasMore=${hasMore}`);
   res.json({ shouts: dto, hasMore, nextCursor });
 }));
 
@@ -130,7 +129,6 @@ router.put("/shouts/:id", requireAuth, asyncHandler(async (req, res) => {
   const { content } = parsed.data;
   await prisma.shout.update({ where: { id: shoutId }, data: { content } });
 
-  console.log(`[Shouts] Edited shout ${shoutId} by ${userId}`);
   broadcast("edit_shout", { shoutId, content });
   res.json({ ok: true });
 }));
@@ -153,7 +151,6 @@ router.delete("/shouts/:id", requireAuth, asyncHandler(async (req, res) => {
     prisma.comment.count({ where: { shout_id: shoutId, is_deleted: 0 } }),
   ]);
 
-  console.log(`[Shouts] Soft-deleted shout ${shoutId} by ${userId}`);
   if (commentCount === 0) {
     broadcast("remove_shout", { shoutId, userId });
   } else {
@@ -205,6 +202,7 @@ router.post("/shouts", requireAuth, asyncHandler(async (req, res) => {
     return res.status(400).json({ error: "Можно прикрепить или изображение, или видео" });
   }
 
+  const flow = startFlow(log, "create_shout");
   let finalMediaId = null;
   let attachedIds = null;
 
@@ -246,6 +244,7 @@ router.post("/shouts", requireAuth, asyncHandler(async (req, res) => {
       return res.status(400).json({ error: "Некорректная YouTube ссылка" });
     }
     const ytMeta = await fetchYouTubeMeta(videoId);
+    flow.step("youtube_fetched", { videoId });
     finalMediaId = crypto.randomUUID();
     await prisma.media.create({
       data: {
@@ -263,6 +262,7 @@ router.post("/shouts", requireAuth, asyncHandler(async (req, res) => {
     const videoId = extractYouTubeId(content);
     if (videoId) {
       const ytMeta = await fetchYouTubeMeta(videoId);
+      flow.step("youtube_fetched", { videoId });
       finalMediaId = crypto.randomUUID();
       await prisma.media.create({
         data: {
@@ -299,6 +299,7 @@ router.post("/shouts", requireAuth, asyncHandler(async (req, res) => {
       await attachMedia(tx, "shout", id, attachedIds);
     }
   });
+  flow.step("saved", { shoutId: id, ...(attachedIds ? { mediaIds: attachedIds } : {}) });
 
   const shout = await prisma.shout.findUnique({
     where: { id },
@@ -328,6 +329,7 @@ router.post("/shouts", requireAuth, asyncHandler(async (req, res) => {
       },
       include: { options: true },
     });
+    flow.step("poll_saved", { pollId });
     const createdPoll = await prisma.poll.findUnique({
       where: { id: pollId },
       include: { options: true },
@@ -364,10 +366,11 @@ router.post("/shouts", requireAuth, asyncHandler(async (req, res) => {
     ...(pollDto ? { poll: pollDto } : {}),
   };
 
-  console.log(`[Shouts] New shout ${id} by ${req.session.user.name}, media=${finalMediaId || "none"}`);
   broadcast("new_shout", { shoutId: id, userId: req.session.user.id, shout: shoutDto });
+  flow.step("broadcast");
 
   const mentionedIds = extractMentionedUserIds(content, req.session.user.id);
+  let notified = 0;
   if (mentionedIds.length > 0) {
     // Filter out users who have ignored the actor
     const ignoreRows = await prisma.ignoredUser.findMany({
@@ -403,10 +406,11 @@ router.post("/shouts", requireAuth, asyncHandler(async (req, res) => {
         snippet,
       });
     }
-    console.log(`[Shouts] Sent mention notifications for shout ${id} to ${filteredIds.length} user(s)`);
+    notified = filteredIds.length;
     }
   }
 
+  flow.done({ notified });
   res.json({ ok: true, id, shout: shoutDto });
 }));
 

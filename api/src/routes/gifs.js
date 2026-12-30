@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import sharp from "sharp";
 import { prisma } from "../db.js";
+import { createLogger, keepRequest, startFlow } from "../logger.js";
 import { requireAuth } from "../auth.js";
 import { asyncHandler } from "../helpers/common.js";
 import {
@@ -15,6 +16,7 @@ import {
 } from "../helpers/media.js";
 
 const router = Router();
+const log = createLogger("gifs");
 
 const GIPHY_BASE = "https://api.giphy.com/v1/gifs";
 const GIF_SERVICE_UNAVAILABLE = { error: "GIF-сервис недоступен" };
@@ -86,7 +88,7 @@ router.get("/gifs/search", requireAuth, asyncHandler(async (req, res) => {
     searchCache.set(cacheKey, { data: result, ts: Date.now() });
     res.json(result);
   } catch (err) {
-    console.error("[Gifs] Search proxy error:", err.message);
+    log.error({ err }, "giphy search failed");
     res.status(503).json(GIF_SERVICE_UNAVAILABLE);
   }
 }));
@@ -109,7 +111,7 @@ router.get("/gifs/trending", requireAuth, asyncHandler(async (req, res) => {
     trendingCache.set(cacheKey, { data: result, ts: Date.now() });
     res.json(result);
   } catch (err) {
-    console.error("[Gifs] Trending proxy error:", err.message);
+    log.error({ err }, "giphy trending failed");
     res.status(503).json(GIF_SERVICE_UNAVAILABLE);
   }
 }));
@@ -134,7 +136,7 @@ router.post("/gifs/reference", requireAuth, asyncHandler(async (req, res) => {
     },
   });
 
-  console.log(`[Gifs] Reference created for ${userId}: ${giphyId} -> media ${media.id}`);
+  log.info({ giphyId, mediaId: media.id }, "giphy reference created");
   res.json({ ok: true, mediaId: media.id });
 }));
 
@@ -185,7 +187,7 @@ router.post("/gifs/favorites", requireAuth, asyncHandler(async (req, res) => {
     },
   });
 
-  console.log(`[Gifs] Favorite added for ${userId}: ${giphyId}`);
+  log.info({ giphyId }, "gif favorite added");
   res.json({ ok: true });
 }));
 
@@ -206,7 +208,6 @@ router.delete("/gifs/favorites/:giphyId", requireAuth, asyncHandler(async (req, 
     where: { user_id_provider_external_id: { user_id: userId, provider: "giphy", external_id: giphyId } },
   });
 
-  console.log(`[Gifs] Favorite removed for ${userId}: ${giphyId}`);
   res.json({ ok: true });
 }));
 
@@ -236,12 +237,11 @@ router.get("/gifs/my", requireAuth, asyncHandler(async (req, res) => {
 
 /* POST /gifs/upload */
 router.post("/gifs/upload", requireAuth, (req, res) => {
-  gifOnlyUpload.single("file")(req, res, async (multerErr) => {
+  gifOnlyUpload.single("file")(req, res, keepRequest(async (multerErr) => {
     if (multerErr) {
       const msg = multerErr.code === "LIMIT_FILE_SIZE"
         ? "Файл слишком большой (макс. 10 МБ)"
         : multerErr.message || "Ошибка загрузки";
-      console.log(`[Gifs] Upload rejected: ${msg}`);
       return res.status(400).json({ error: msg });
     }
 
@@ -251,6 +251,8 @@ router.post("/gifs/upload", requireAuth, (req, res) => {
     const authCheck = await prisma.user.findUnique({ where: { id: userId }, select: { is_banned: true, is_media_allowed: true } });
     if (authCheck?.is_banned) return res.status(403).json({ error: "Вы забанены!" });
     if (!authCheck?.is_media_allowed) return res.status(403).json({ error: "Вам запрещено прикреплять медиафайлы" });
+
+    const flow = startFlow(log, "gif_upload", { bytes: req.file.size, mime: req.file.mimetype });
 
     try {
       const activeCount = await prisma.userGif.count({ where: { user_id: userId, is_deleted: 0 } });
@@ -264,6 +266,7 @@ router.post("/gifs/upload", requireAuth, (req, res) => {
       if (meta.format !== "gif" || !meta.width || !meta.height) {
         return res.status(400).json({ error: "Допустимый формат: GIF" });
       }
+      flow.step("validated", { width: meta.width, height: meta.height });
 
       const mediaId = crypto.randomUUID();
       const tmpDir = path.join(MEDIA_TMP_DIR, mediaId);
@@ -287,12 +290,14 @@ router.post("/gifs/upload", requireAuth, (req, res) => {
         await firstFrame.clone().resize(w, null, { withoutEnlargement: true }).webp({ quality: 82 }).toFile(outPath);
         urls[w] = `/media/${mediaId}/${w}.webp`;
       }
+      flow.step("variants_written", { mediaId, variants });
 
       const metaJson = JSON.stringify({ w: meta.width, h: meta.height, size: req.file.size, mime: req.file.mimetype, animated: isAnimated });
       fs.writeFileSync(path.join(tmpDir, "meta.json"), metaJson);
 
       const permanentDir = path.join(MEDIA_DIR, mediaId);
       fs.renameSync(tmpDir, permanentDir);
+      flow.step("files_moved");
 
       const userGif = await prisma.$transaction(async (tx) => {
         const media = await tx.media.create({
@@ -309,7 +314,7 @@ router.post("/gifs/upload", requireAuth, (req, res) => {
         });
       });
 
-      console.log(`[Gifs] Personal GIF uploaded for ${userId}: ${userGif.id} -> media ${mediaId}`);
+      flow.done({ userGifId: userGif.id });
       res.json({
         ok: true,
         id: userGif.id,
@@ -318,10 +323,10 @@ router.post("/gifs/upload", requireAuth, (req, res) => {
         gif: urls.gif,
       });
     } catch (err) {
-      console.error("[Gifs] Upload processing error:", err);
+      flow.fail(err);
       res.status(500).json({ error: "Ошибка обработки файла" });
     }
-  });
+  }));
 });
 
 /* DELETE /gifs/my/:id */
@@ -335,7 +340,6 @@ router.delete("/gifs/my/:id", requireAuth, asyncHandler(async (req, res) => {
 
   await prisma.userGif.update({ where: { id }, data: { is_deleted: 1 } });
 
-  console.log(`[Gifs] Personal GIF soft-deleted for ${userId}: ${id}`);
   res.json({ ok: true });
 }));
 

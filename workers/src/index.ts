@@ -21,6 +21,9 @@ import { createImageVariantExpiryWorker } from "./jobs/image-variant-expiry.js";
 import { createVideoExpiryWorker } from "./jobs/video-expiry.js";
 import { createEventPhaseWorker } from "./jobs/event-phase.js";
 import { prisma } from "./db.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("server");
 
 const PORT = Number(process.env.WORKERS_PORT ?? 3001);
 const BASE_PATH = process.env.BULL_BOARD_BASE_PATH ?? "/workers";
@@ -61,13 +64,12 @@ async function main() {
   app.use(BASE_PATH, serverAdapter.getRouter());
 
   app.listen(PORT, () => {
-    console.log(`[Workers] Bull Board dashboard at http://localhost:${PORT}${BASE_PATH}`);
-    console.log(`[Workers] ${workers.length} worker(s) processing jobs`);
+    log.info({ port: PORT, workers: workers.length, env: process.env.NODE_ENV }, "listening");
   });
 
   // Graceful shutdown
   async function shutdown() {
-    console.log("[Workers] Shutting down...");
+    log.info("shutting down");
     await Promise.all(workers.map((w) => w.close()));
     await prisma.$disconnect();
     process.exit(0);
@@ -78,6 +80,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("[Workers] Fatal startup error:", err);
+  log.error({ err }, "startup failed");
   process.exit(1);
 });
