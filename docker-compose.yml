@@ -86,6 +86,9 @@ services:
       MEDIA_DELETED_GRACE_DAYS: ${MEDIA_DELETED_GRACE_DAYS:-7}
     volumes:
       - media:/media
+      # Nightly db-backup dumps, on the host so they survive a container rebuild
+      # and can be copied off the server.
+      - ./backups/db:/data/backups
     expose:
       - "3001"
     depends_on:
